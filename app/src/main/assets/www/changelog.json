@@ -6,7 +6,7 @@
    "version": "3.62.0",
    "date": "Dec 8, 2026",
    "goal": "Multi-root workspaces + global search",
-   "summary": "Wave 4. Audit: both servers held exactly one workspace (a server global swapped by POST /api/workspace on desktop; a fixed app-storage folder on the phone), every file API resolved plain relative paths against that one root through a single containment choke point per server (safe_path / safe), and the web layer keyed tabs, drafts, recents and history by plain relpath - while checkpoints, backups, git, run and the agent all derive from the one workspace path. Full VS Code-style simultaneous multi-root would touch nearly every subsystem, so this build ships the truthful subset: named extra roots persisted per workspace (desktop app-data roots.json; phone mroots.json with folders under the app's own storage, no new permissions), the tree grouped by root, root-qualified file identity in the web layer only (the servers see a relpath plus a root field on the EXISTING routes - zero new route paths, census unchanged), per-root traversal confinement at the same choke points, find-in-project searching across all roots grouped by root, and everything else honestly primary-scoped and labelled (git panel scope line, agent run note, AST project scope primary-only). Removing a root unregisters only; roots may not nest. SSH workspaces unchanged."
+   "summary": "Wave 4. Singularity audit (the evidence the scope was cut from): desktop server.py holds ONE workspace in a module global (env GHOST_IDE_WORKSPACE at boot, swapped by POST /api/workspace), and every file route resolves p"
   },
   {
    "version": "3.61.0",
