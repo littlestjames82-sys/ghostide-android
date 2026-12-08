@@ -3,10 +3,16 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.34.0",
+   "date": "Dec 8, 2026",
+   "goal": "Cold start + bundle diet (lazy language packs)",
+   "summary": "Both trains bumped together per check_versions.py: 3.33.0 -> 3.34.0, Android versionCode 232 -> 233; the five Python health-version pins moved to 3.34.0, the cycle1 update-feed fixture moved ahead one train to 3.35.0, an"
+  },
+  {
    "version": "3.33.0",
    "date": "Dec 8, 2026",
-   "goal": "Built-in formatter: format on the phone",
-   "summary": "Both trains bumped together per check_versions.py: 3.32.0 -> 3.33.0, Android versionCode 231 -> 232; the five Python health-version pins moved to 3.33.0, the cycle1 update-feed fixture moved ahead one train to 3.34.0, and the apkupdate fixture moved to a 3.33.0/232 manifest (current 231). Format Document and format-on-save used to shell out to black/ruff/prettier on the desktop and simply fail on the phone; a built-in formatter now lives in the web bundle as the fallback (the only path on Android, no new server routes): JSON parses and pretty-prints at the project indent, JavaScript/CSS/HTML get a conservative structure re-indent that tokenizes around strings, template literals, comments and regex literals, preserves those lines byte for byte, and refuses files it cannot tokenize confidently, and Python gets basic cleanup only (trailing whitespace, leading tabs to the project indent, blank-line folding, one trailing newline - no re-indentation). Formatting applies as one editor transaction (one undo), the status line names the formatter that actually ran, and the settings label says all of this out loud."
+   "goal": "Built-in formatter",
+   "summary": "Both trains bumped together per check_versions.py: 3.32.0 -> 3.33.0, Android versionCode 231 -> 232; the five Python health-version pins moved to 3.33.0, the cycle1 update-feed fixture moved ahead one train to 3.34.0, an"
   },
   {
    "version": "3.32.0",

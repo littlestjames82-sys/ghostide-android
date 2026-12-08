@@ -40,9 +40,15 @@ cp $WS/ghost-ide/web/style.css "$SRC/assets/www/"
 cp $WS/ghost-ide/web/app.js "$SRC/assets/www/"
 cp $WS/ghost-ide/web/classroom.html "$SRC/assets/www/"
 cp $WS/ghost-ide/web/changelog.json "$SRC/assets/www/"
+# v3.34.0: esbuild code-split chunks (shared CodeMirror
+# core + the four lazy language packs) ship beside
+# app.js; the module loader resolves them relatively.
+rm -rf "$SRC/assets/www/chunks"
+mkdir -p "$SRC/assets/www/chunks"
+cp $WS/ghost-ide/web/chunks/*.js "$SRC/assets/www/chunks/"
 mkdir -p "$SRC/assets/www/packs"
 cp $WS/ghost-ide/web/packs/*.json "$SRC/assets/www/packs/"
-ls -lh "$SRC/assets/www" "$SRC/assets/www/packs"
+ls -lh "$SRC/assets/www" "$SRC/assets/www/packs" "$SRC/assets/www/chunks"
 
 echo '[0.6/8] staging bundled Python stdlib asset (Roadmap G9)'
 cp $WS/ghostide-apk-build/python-runtime/stage/assets/pyhome.zip "$SRC/assets/pyhome.zip"
