@@ -33148,6 +33148,48 @@
     };
   } catch (e) {
   }
+  var MEGA_FILE_THRESHOLD = 2e6;
+  var MEGA_CHUNK_SIZE = 131072;
+  function isMegaFileSize(n) {
+    return typeof n === "number" && n >= MEGA_FILE_THRESHOLD;
+  }
+  function megaChunkCount(total) {
+    if (typeof total !== "number" || total <= 0) return 0;
+    return Math.ceil(total / MEGA_CHUNK_SIZE);
+  }
+  function megaNextOffset(chunk) {
+    if (!chunk) return 0;
+    return chunk.offset + chunk.length;
+  }
+  function megaPrevOffset(offset) {
+    if (typeof offset !== "number" || offset <= 0) return 0;
+    return Math.max(0, offset - MEGA_CHUNK_SIZE);
+  }
+  function megaIsLastChunk(chunk) {
+    return !!chunk && !!chunk.eof;
+  }
+  function megaRangeText(offset, length, total) {
+    if (!length) return "0 bytes of " + total;
+    return "Bytes " + (offset + 1) + "-" + (offset + length) + " of " + total;
+  }
+  function megaFindInChunk(content2, needle) {
+    if (!content2 || !needle) return -1;
+    return content2.indexOf(needle);
+  }
+  try {
+    window.__ghostMegaFile = {
+      MEGA_FILE_THRESHOLD,
+      MEGA_CHUNK_SIZE,
+      isMegaFileSize,
+      megaChunkCount,
+      megaNextOffset,
+      megaPrevOffset,
+      megaIsLastChunk,
+      megaRangeText,
+      megaFindInChunk
+    };
+  } catch (e) {
+  }
   function currentDocIsLarge() {
     try {
       return !!(view && view.state && isLargeFileSize(view.state.doc.length));
@@ -33668,6 +33710,7 @@
     saveSession();
   }
   function activateTab(path) {
+    if (megaView) closeMegaViewer();
     currentFile = path;
     view.setState(tabStates.get(path));
     if (pendingPos[path] != null) {
@@ -33736,6 +33779,7 @@
       openDbStudio(path);
       return;
     }
+    if (megaView) closeMegaViewer();
     if (path === currentFile) return;
     if (path === splitFile) {
       if (splitView) splitView.focus();
@@ -33746,6 +33790,12 @@
       activateTab(path);
       lspOpenFile(path, tabStates.get(path).doc.toString());
       maybeDataView(path, null);
+      return;
+    }
+    const mst = await megaStat(path);
+    if (mst && isMegaFileSize(mst.total)) {
+      if (!skipGuard && !confirm(path + " is " + (mst.total / 1048576).toFixed(1) + " MB - too large to edit, so it will open in the read-only Mega File Viewer: one section at a time, the whole file is never loaded at once. Open it?")) return;
+      openMegaViewer(path, mst.total);
       return;
     }
     const r = await fetch("/api/file?path=" + encodeURIComponent(path));
@@ -33768,6 +33818,104 @@
     checkDraft(path, d.content);
     checkQuiet();
   }
+  var megaView = null;
+  async function megaStat(path) {
+    try {
+      const r = await fetch("/api/file/chunk?path=" + encodeURIComponent(path) + "&offset=0&length=0");
+      const d = await r.json();
+      return d && !d.error && typeof d.total === "number" ? d : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  async function megaLoad(offset, pushHistory) {
+    if (!megaView) return;
+    const path = megaView.path;
+    let d;
+    try {
+      const r = await fetch("/api/file/chunk?path=" + encodeURIComponent(path) + "&offset=" + offset + "&length=" + MEGA_CHUNK_SIZE);
+      d = await r.json();
+    } catch (e) {
+      d = { error: "chunk read failed" };
+    }
+    if (!megaView || megaView.path !== path) return;
+    if (d.error) {
+      alert(d.error);
+      closeMegaViewer();
+      return;
+    }
+    if (pushHistory && d.offset !== megaView.offset)
+      megaView.history.push(megaView.offset);
+    megaView.offset = d.offset;
+    megaView.length = d.length;
+    megaView.total = d.total;
+    megaView.eof = !!d.eof;
+    megaView.content = d.content;
+    $("megaOut").textContent = d.content;
+    $("megaOut").scrollTop = 0;
+    $("megaFindState").textContent = "";
+    megaRenderHead();
+  }
+  function megaRenderHead() {
+    if (!megaView) return;
+    $("megaName").textContent = megaView.path;
+    $("megaMeta").textContent = (megaView.total / 1048576).toFixed(2) + " MB total";
+    $("megaRange").textContent = megaRangeText(
+      megaView.offset,
+      megaView.length,
+      megaView.total
+    );
+    $("megaPrev").disabled = megaView.history.length === 0 && megaView.offset === 0;
+    $("megaNext").disabled = !!megaView.eof;
+  }
+  async function openMegaViewer(path, total) {
+    megaView = {
+      path,
+      total,
+      offset: 0,
+      length: 0,
+      eof: false,
+      history: [],
+      content: ""
+    };
+    $("megaPane").classList.remove("hidden");
+    $("editorRow").classList.add("hidden");
+    await megaLoad(0, false);
+  }
+  function closeMegaViewer() {
+    megaView = null;
+    const pane = $("megaPane");
+    if (pane) pane.classList.add("hidden");
+    const row = $("editorRow");
+    if (row) row.classList.remove("hidden");
+    const out = $("megaOut");
+    if (out) out.textContent = "";
+  }
+  $("megaClose").onclick = () => closeMegaViewer();
+  $("megaStart").onclick = () => {
+    if (!megaView) return;
+    megaView.history = [];
+    megaLoad(0, false);
+  };
+  $("megaEnd").onclick = () => {
+    if (!megaView) return;
+    megaLoad(megaPrevOffset(megaView.total), true);
+  };
+  $("megaNext").onclick = () => {
+    if (!megaView || megaView.eof) return;
+    megaLoad(megaNextOffset(megaView), true);
+  };
+  $("megaPrev").onclick = () => {
+    if (!megaView) return;
+    const prev = megaView.history.length ? megaView.history.pop() : megaPrevOffset(megaView.offset);
+    megaLoad(prev, false);
+  };
+  $("megaFindBtn").onclick = () => {
+    if (!megaView) return;
+    const needle = $("megaFind").value;
+    const at = megaFindInChunk(megaView.content, needle);
+    $("megaFindState").textContent = !needle ? "" : at < 0 ? "Not in this chunk (search covers the loaded chunk only)" : "Found at character " + (at + 1) + " of this chunk (chunk-only search)";
+  };
   var PAIR_TOKEN_KEY = "ghostide-pair-token:" + location.host;
   function storedPairRole() {
     try {
@@ -38436,6 +38584,11 @@
       return;
     }
     syncSplitBack();
+    const sst = await megaStat(path);
+    if (sst && isMegaFileSize(sst.total)) {
+      openMegaViewer(path, sst.total);
+      return;
+    }
     let docText;
     if (tabStates.has(path)) {
       docText = tabStates.get(path).doc.toString();

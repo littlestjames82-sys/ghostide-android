@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.30.0";
+    static final String VERSION = "3.31.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -1103,6 +1103,39 @@ public final class IdeServer {
                 File f = safe(rel);
                 sendJson(out, "{\"path\":" + Json.quote(rel) + ",\"content\":"
                     + Json.quote(readFile(f)) + "}");
+            } catch (Exception e) {
+                sendJson(out, 400, "{\"error\":" + Json.quote(msg(e)) + "}");
+            }
+            return;
+        }
+        if (path.equals("/api/file/chunk") && method.equals("GET")) {
+            // v3.31 Mega File Viewer: one bounded, byte-ranged
+            // slice of a file - the exact mirror of the desktop
+            // server's /api/file/chunk (see read_file_chunk).
+            // Same containment gate as /api/file (safe()).
+            String rel = queryParam(query, "path");
+            try {
+                long offset = 0;
+                long length = FILE_CHUNK_MAX;
+                String oS = queryParam(query, "offset");
+                String lS = queryParam(query, "length");
+                if (oS != null) offset = Long.parseLong(oS);
+                if (lS != null) length = Long.parseLong(lS);
+                File f = safe(rel);
+                if (!f.isFile()) {
+                    sendJson(out, 404, "{\"error\":\"no such file\"}");
+                    return;
+                }
+                FileChunk c = readFileChunk(f, offset, length);
+                sendJson(out, "{\"path\":" + Json.quote(rel)
+                    + ",\"content\":" + Json.quote(c.content)
+                    + ",\"offset\":" + c.offset
+                    + ",\"length\":" + c.length
+                    + ",\"total\":" + c.total
+                    + ",\"eof\":" + c.eof + "}");
+            } catch (NumberFormatException e) {
+                sendJson(out, 400,
+                    "{\"error\":\"bad offset/length\"}");
             } catch (Exception e) {
                 sendJson(out, 400, "{\"error\":" + Json.quote(msg(e)) + "}");
             }
@@ -7381,6 +7414,98 @@ public final class IdeServer {
         String s = sb.toString();
         if (!s.startsWith(".")) s = "./" + s;
         return s;
+    }
+
+    /* v3.31 Mega File Viewer chunk reads - the mirror of
+       the desktop server's read_file_chunk. Offsets and
+       lengths are BYTES; the returned offset is adjusted
+       back to a UTF-8 character boundary so paging never
+       splits or skips a character, and `length` is the
+       number of bytes the returned content encodes to.
+       Content that is not valid UTF-8 fails honestly
+       (strict decoding) instead of being served with
+       replacement characters. */
+    static final int FILE_CHUNK_MAX = 131072; // 128 KiB
+
+    private static class FileChunk {
+        String content; long offset; long length;
+        long total; boolean eof;
+    }
+
+    private static String decodeUtf8Strict(byte[] raw, int len)
+            throws java.nio.charset.CharacterCodingException {
+        java.nio.charset.CharsetDecoder dec = StandardCharsets.UTF_8
+            .newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(
+                java.nio.charset.CodingErrorAction.REPORT);
+        return dec.decode(java.nio.ByteBuffer.wrap(raw, 0, len))
+            .toString();
+    }
+
+    private static FileChunk readFileChunk(File f, long offset,
+            long length) throws IOException {
+        long total = f.length();
+        if (length < 0) length = 0;
+        if (length > FILE_CHUNK_MAX) length = FILE_CHUNK_MAX;
+        if (offset < 0) offset = 0;
+        if (offset > total) offset = total;
+        java.io.RandomAccessFile raf =
+            new java.io.RandomAccessFile(f, "r");
+        try {
+            if (offset > 0 && offset < total) {
+                // Back up to a character boundary (at most
+                // 3 bytes): a position is a boundary when
+                // the byte AT it is not a continuation byte.
+                int back = 0;
+                raf.seek(offset);
+                int at = raf.read();
+                while (at >= 0 && (at & 0xC0) == 0x80 && back < 3) {
+                    offset--;
+                    back++;
+                    raf.seek(offset);
+                    at = raf.read();
+                }
+            }
+            raf.seek(offset);
+            int want = (int) Math.min(length,
+                Math.max(0, total - offset));
+            byte[] raw = new byte[want + 3];
+            int got = 0;
+            while (got < want) {
+                int n = raf.read(raw, got, want - got);
+                if (n < 0) break;
+                got += n;
+            }
+            // Complete a multi-byte character cut by the
+            // end of the window (at most 3 extra bytes).
+            while (got < want + 3 && offset + got < total) {
+                try {
+                    decodeUtf8Strict(raw, got);
+                    break;
+                } catch (java.nio.charset.CharacterCodingException e) {
+                    int n = raf.read(raw, got, 1);
+                    if (n < 0) break;
+                    got += n;
+                }
+            }
+            String content;
+            try {
+                content = decodeUtf8Strict(raw, got);
+            } catch (java.nio.charset.CharacterCodingException e) {
+                throw new IOException("binary or non-UTF-8 file"
+                    + " - cannot view as text");
+            }
+            FileChunk c = new FileChunk();
+            c.content = content;
+            c.offset = offset;
+            c.length = content.getBytes(StandardCharsets.UTF_8).length;
+            c.total = total;
+            c.eof = offset + c.length >= total;
+            return c;
+        } finally {
+            raf.close();
+        }
     }
 
     private static String readFile(File f) throws IOException {

@@ -322,6 +322,30 @@ body.zen #files, body.zen #chat { display: none; }
   display: flex; flex-direction: column;
 }
 #runPane.hidden { display: none; }
+/* v3.31 Mega File Viewer: a full-height read-only pane
+   that replaces the editor row while it is open. */
+#editorRow.hidden { display: none; }
+#megaPane {
+  flex: 1; display: flex; flex-direction: column; min-height: 0;
+  border-top: 1px solid var(--line); background: var(--bg);
+}
+#megaPane.hidden { display: none; }
+#megaBadge {
+  color: #f0b269; border: 1px solid #f0b269; border-radius: 999px;
+  padding: 1px 8px; margin-left: 8px; font-size: 11px;
+  white-space: nowrap;
+}
+#megaBar {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  padding: 5px 10px; font-size: 12px;
+  border-bottom: 1px solid var(--line);
+}
+#megaBar button:disabled { opacity: 0.45; }
+#megaOut {
+  margin: 0; padding: 8px 10px; overflow: auto; flex: 1;
+  font-size: 12px; white-space: pre; font-family: ui-monospace, monospace;
+  color: var(--ink-soft);
+}
 .run-head {
   display: flex; justify-content: space-between; align-items: center;
   padding: 5px 10px; font-size: 12px; color: #9fe8bb;

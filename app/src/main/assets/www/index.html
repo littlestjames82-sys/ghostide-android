@@ -163,6 +163,23 @@ setTimeout(function () {
         <div id="editor2"></div>
       </div>
     </div>
+    <div id="megaPane" class="hidden">
+      <div class="run-head"><span><span id="megaName">no file</span>
+        <span id="megaBadge" title="Mega File Viewer (v3.31): files at or over 2,000,000 bytes open read-only, one 128 KB chunk at a time - the whole file is never loaded into the editor">Read-only — too large to edit</span>
+        <span id="megaMeta" class="dim"></span></span>
+        <span><button id="megaClose">✕</button></span></div>
+      <div id="megaBar">
+        <button id="megaStart">⏮ Start</button>
+        <button id="megaPrev">◀ Prev chunk</button>
+        <button id="megaNext">Next chunk ▶</button>
+        <button id="megaEnd">End ⏭</button>
+        <span id="megaRange" class="dim"></span>
+        <input id="megaFind" type="text" placeholder="Find in this chunk…">
+        <button id="megaFindBtn">Find</button>
+        <span id="megaFindState" class="dim"></span>
+      </div>
+      <pre id="megaOut" aria-label="Read-only file chunk"></pre>
+    </div>
     <div id="symbolRow" class="hidden" role="toolbar" aria-label="Symbol row"></div>
     <div id="runPane" class="hidden">
       <div class="run-head"><span id="runTitle">Output</span>
