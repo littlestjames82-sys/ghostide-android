@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.54.0",
+   "date": "Dec 8, 2026",
+   "goal": "Code health scan",
+   "summary": "Code health scan (Wave 3). Tools gains a Code health panel (@@HEALTHSCAN@@ pure block + glue in the shared todoPanel, the dep-health / ship-check arrangement - no new panel, no new CSS, no new server routes, census uncha"
+  },
+  {
    "version": "3.53.0",
    "date": "Dec 8, 2026",
    "goal": "Structural (AST) search",
