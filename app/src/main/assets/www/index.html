@@ -531,6 +531,7 @@ setTimeout(function () {
     <button id="toolPair">Pair mode</button>
     <button id="toolSync">LAN sync</button>
     <button id="toolDepHealth">Dependency health</button>
+    <button id="toolRelease">Release wizard</button>
     <button id="toolUtils">Dev utilities</button>
     <button id="toolBackup">Encrypted backup</button>
     <button id="toolApi">API client</button>
@@ -976,6 +977,11 @@ setTimeout(function () {
       <button class="uAct" data-u="types" data-act="newfile">New file</button>
     </div>
   </div>
+</div>
+
+<div id="releasePanel" class="hidden">
+  <div class="panel-head"><h3>🚀 Release wizard</h3><button id="releaseClose" aria-label="Close release wizard">✕</button></div>
+  <div id="releaseBody"></div>
 </div>
 
 <div id="previewPanel" class="hidden">

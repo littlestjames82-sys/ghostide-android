@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.49.0",
+   "date": "Dec 8, 2026",
+   "goal": "Release wizard",
+   "summary": "Release wizard (Wave 3 opener). A guided flow for the CURRENT project that does the release ceremony this app's own releases taught the hard way: find every version pin, keep them in agreement, draft the changelog from t"
+  },
+  {
    "version": "3.48.0",
    "date": "Dec 8, 2026",
    "goal": "Vision in chat",

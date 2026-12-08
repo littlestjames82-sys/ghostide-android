@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.48.0";
+    static final String VERSION = "3.49.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -2507,8 +2507,35 @@ public final class IdeServer {
                     return;
                 }
                 if (path.equals("/api/git/log")) {
-                    ProcResult gr = gitRun(gitArgs("log",
-                        "--oneline", "-20"));
+                    // v3.49.0: ?since=<ref> serves the
+                    // commits since a tag/ref (the
+                    // release wizard's changelog source),
+                    // capped wider; the ref rides the
+                    // branch pin, mirroring server.py.
+                    String since = queryParam(query,
+                        "since");
+                    ProcResult gr;
+                    if (since != null
+                            && !since.trim().isEmpty()) {
+                        since = since.trim();
+                        boolean okRef = since.matches(
+                            "[A-Za-z0-9][A-Za-z0-9._/-]*")
+                            && !since.contains("..")
+                            && !since.endsWith("/")
+                            && !since.endsWith(".lock");
+                        if (!okRef) {
+                            sendJson(out, 400,
+                                "{\"error\":\"bad since "
+                                + "ref\"}");
+                            return;
+                        }
+                        gr = gitRun(gitArgs("log",
+                            "--oneline", "-200",
+                            since + "..HEAD"));
+                    } else {
+                        gr = gitRun(gitArgs("log",
+                            "--oneline", "-20"));
+                    }
                     StringBuilder cm = new StringBuilder();
                     if (gr.code == 0) {
                         for (String ln : gr.stdout.split("\n")) {
@@ -2663,10 +2690,14 @@ public final class IdeServer {
                 }
                 if (path.equals("/api/git/tags")) {
                     // Cycle 8 I11: the tag list.
+                    // v3.49.0: the creator date rides
+                    // along (unix seconds) so the
+                    // release wizard can order tags.
                     ProcResult gr = gitRun(gitArgs("tag",
                         "--list",
                         "--format=%(refname:short)"
-                        + "%09%(objectname:short)"));
+                        + "%09%(objectname:short)"
+                        + "%09%(creatordate:unix)"));
                     StringBuilder sb = new StringBuilder(
                         "{\"tags\":[");
                     if (gr.code == 0) {
@@ -2675,18 +2706,27 @@ public final class IdeServer {
                                 : gr.stdout.split("\n")) {
                             if (line.trim().isEmpty())
                                 continue;
-                            int tab = line.indexOf('\t');
-                            String nm = tab >= 0
-                                ? line.substring(0, tab)
-                                : line;
-                            String tgt = tab >= 0
-                                ? line.substring(tab + 1) : "";
+                            String[] parts = line.split("\t");
+                            String nm = parts[0];
+                            String tgt = parts.length > 1
+                                ? parts[1] : "";
+                            long tdate = 0;
+                            if (parts.length > 2) {
+                                try {
+                                    tdate = Long.parseLong(
+                                        parts[2].trim());
+                                } catch (Exception e) {
+                                    tdate = 0;
+                                }
+                            }
                             if (!first) sb.append(",");
                             first = false;
                             sb.append("{\"name\":")
                               .append(Json.quote(nm))
                               .append(",\"target\":")
                               .append(Json.quote(tgt))
+                              .append(",\"date\":")
+                              .append(tdate)
                               .append("}");
                         }
                     }
@@ -2805,7 +2845,21 @@ public final class IdeServer {
                         throw new IOException("bad tag name");
                     List<String> args;
                     if (action.equals("create")) {
-                        args = gitArgs("tag", name);
+                        // v3.49.0: an optional message
+                        // makes the tag annotated (the
+                        // release wizard's tags carry
+                        // version + date), mirroring
+                        // server.py.
+                        String tmsg = Json.str(gd,
+                            "message", "").trim();
+                        if (!tmsg.isEmpty()) {
+                            if (tmsg.length() > 500)
+                                tmsg = tmsg.substring(0, 500);
+                            args = gitArgs("tag", "-a", name,
+                                "-m", tmsg);
+                        } else {
+                            args = gitArgs("tag", name);
+                        }
                         String th = Json.str(gd, "hash", "")
                             .trim();
                         if (!th.isEmpty()) {

@@ -516,7 +516,7 @@ body.zen #files, body.zen #chat { display: none; }
 
 /* Tools pack */
 #toolsPanel, #todoPanel, #snipPanel, #previewPanel, #tasksPanel,
-#supervisionPanel, #utilsPanel {
+#supervisionPanel, #utilsPanel, #releasePanel {
   position: fixed; z-index: 70; top: 64px; right: 12px;
   width: min(430px, 94vw); background: var(--float); border: 1px solid var(--line);
   border-radius: 12px; padding: 14px; display: flex; flex-direction: column;
@@ -526,7 +526,13 @@ body.zen #files, body.zen #chat { display: none; }
 #previewPanel { width: min(680px, 96vw); }
 #toolsPanel.hidden, #todoPanel.hidden, #snipPanel.hidden,
 #previewPanel.hidden, #tasksPanel.hidden,
-#supervisionPanel.hidden, #utilsPanel.hidden { display: none; }
+#supervisionPanel.hidden, #utilsPanel.hidden,
+#releasePanel.hidden { display: none; }
+/* v3.49.0 Release wizard: the draft editor and the
+   version field ride the panel's own rhythm. */
+#releaseBody textarea { width: 100%; box-sizing: border-box; }
+#releaseBody input[type="text"] { width: 100%; box-sizing: border-box; }
+#releaseBody .rwRow { padding: 2px 0; }
 #toolsPanel h3, #todoPanel h3, #snipPanel h3, #previewPanel h3,
 #tasksPanel h3, #supervisionPanel h3, #utilsPanel h3 {
   margin: 0; font-size: 14px;
