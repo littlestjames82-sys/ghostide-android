@@ -389,10 +389,12 @@ setTimeout(function () {
   <button id="menuDelete">Delete</button>
   <button id="menuCopyPath">Copy path</button>
   <button id="menuCopyContents">Copy contents</button>
+  <button id="menuDuplicate">Duplicate…</button>
   <button id="menuMove">Move / rename path…</button>
   <button id="menuDownload">Download file</button>
   <button id="menuSplit">Open in split pane</button>
 </div>
+<div id="ctxMenu" class="hidden" role="menu"></div>
 <div id="quickPanel" class="hidden">
   <input id="quickInput" aria-label="Open file by name" type="text" placeholder="Open file by name… (Enter opens, Esc closes)">
   <div id="quickList"></div>
@@ -400,21 +402,10 @@ setTimeout(function () {
 <div id="keysPanel" class="hidden">
   <div class="panel-head"><h3>⌨ Keyboard shortcuts</h3><button id="keysClose" aria-label="Close keyboard shortcuts">✕</button></div>
   <table id="keysTable">
-    <tr><td>Ctrl/⌘ K</td><td>Quick open file</td></tr>
-    <tr><td>Ctrl/⌘ Shift P</td><td>Command palette</td></tr>
-    <tr><td>Ctrl/⌘ Shift O</td><td>Symbols in this file</td></tr>
-    <tr><td>Ctrl/⌘ S</td><td>Save</td></tr>
-    <tr><td>Ctrl/⌘ D</td><td>Select next occurrence</td></tr>
-    <tr><td>Ctrl/⌘ Shift D</td><td>Select all occurrences</td></tr>
-    <tr><td>Ctrl/⌘ Alt ↑ / ↓</td><td>Add cursor above / below</td></tr>
-    <tr><td>Ctrl/⌘ /</td><td>Toggle comment</td></tr>
-    <tr><td>Alt ↑ / ↓</td><td>Move line up / down</td></tr>
-    <tr><td>Shift Alt ↓</td><td>Copy line down</td></tr>
-    <tr><td>Ctrl/⌘ Shift K</td><td>Delete line</td></tr>
-    <tr><td>Tab</td><td>Accept Ghost suggestion (when shown)</td></tr>
-    <tr><td>Esc</td><td>Dismiss suggestion / close panel</td></tr>
-    <tr><td>Enter (in chat)</td><td>Send message (Shift+Enter for a newline)</td></tr>
+    <tbody id="keysRows"></tbody>
   </table>
+  <p class="hint">This list is generated from the app's own keymap table, so it always matches what the keys actually do.</p>
+  <p class="hint">Physical keyboard: with a Bluetooth, USB or DeX keyboard every shortcut above works as listed. Tab always indents inside the editor - press F6 to move focus out to the chat or terminal. Right-click works too: on a file in the tree, on a tab, or in the editor. On DeX and in split-screen windows, once a hardware keyboard has been used the soft-keyboard cursor assist stays out of the way of window resizes.</p>
   <p class="hint">Drag the edges of the Files and Chat panes to resize them. Big-screen mode (Tools) widens the panes for tablets, foldables and DeX.</p>
 </div>
 <button id="kbChip" class="hidden">⌨ Keyboard connected — see shortcuts</button>
