@@ -8463,6 +8463,13 @@ function modelStoreCard(box, m) {
     bits.push("about " + m.ramGB + " GB of RAM to run (estimate)");
   msNote(card, bits.join(" \xB7 "));
   if (m.blurb) msNote(card, m.blurb);
+  if (m.vision) {
+    msNote(card, "Vision model - chat can see attached images when this model is active. The download is two files: the model plus its mmproj projector (" + (m.mmprojFile || "mmproj") + ").");
+    if (m.bytesEstimated)
+      msNote(card, "Download size is an estimate (about " + fmtGB(m.bytes) + " for both files); the real sizes are recorded when the download lands.");
+    if (m.verified === false)
+      msNote(card, "Not pin-verified by GhostIDE: this entry's checksums are recorded at download time (the imported-model trust posture), not pinned in advance.");
+  }
   if (m.role === "chat" || m.role === "embedding")
     msNote(card, fitText(m.fit) + ".");
   const actions = document.createElement("div");
@@ -8782,16 +8789,23 @@ $("startModelBtn").onclick = async () => {
 };
 setInterval(pollHealth, 4e3);
 pollHealth();
+var visListingCache = null;
 async function fetchModelListing() {
   try {
     const r = await fetch("/api/model/switch");
     const d = await r.json();
-    if (d && d.platform === "phone" && Array.isArray(d.models))
-      return msNormalizeListing(d, "phone");
+    if (d && d.platform === "phone" && Array.isArray(d.models)) {
+      visListingCache = msNormalizeListing(d, "phone");
+      return visListingCache;
+    }
   } catch (e) {
   }
   const r2 = await fetch("/api/models/store");
-  return msNormalizeListing(await r2.json(), "desktop");
+  visListingCache = msNormalizeListing(
+    await r2.json(),
+    "desktop"
+  );
+  return visListingCache;
 }
 async function postModelSwitch(id) {
   if (chatModelSwitcher.state.source === "phone")
@@ -10181,6 +10195,12 @@ function loadHistory() {
     if (m.role === "user") {
       const body = addMsg("YOU", m.content);
       attachEditBtn(body.parentElement, history2.length - 1);
+      if ((m.images || []).length)
+        visRenderMsgImages(
+          body.parentElement,
+          m,
+          history2.length - 1
+        );
     } else {
       renderRich(addMsg("GHOST", ""), m.content);
     }
@@ -10365,7 +10385,7 @@ function addMsg(who, text, stamp) {
 async function sendChat() {
   const ta = $("chatText");
   const text = ta.value.trim();
-  if (!text) return;
+  if (!text && !pendingImages.length) return;
   recordSent(text);
   const slash = parseSlash(text);
   if (slash) {
@@ -10379,6 +10399,8 @@ async function sendChat() {
     addMsg("SYSTEM", "Model is down - hit Start model first.");
     return;
   }
+  if (pendingImages.length && ($("planToggle") && $("planToggle").checked || $("agentToggle") && $("agentToggle").checked))
+    addMsg("SYSTEM", "Note: " + pendingImages.length + " attached image(s) were not sent - images ride with plain chat messages only, not plan or agent runs. They stay attached for your next chat message.");
   if ($("planToggle") && $("planToggle").checked) {
     ta.value = "";
     runPlan(text);
@@ -10486,12 +10508,24 @@ async function sendChat() {
     } catch (e) {
     }
   }
+  const sendImages = pendingImages;
+  pendingImages = [];
+  visRenderStrip();
   ta.value = "";
   clearChatDraft();
   updateChatCount();
-  addMsg("YOU", text, true);
+  const youBody = addMsg("YOU", text, true);
   history2.push({ role: "user", content: text });
   maybeAutoName(text);
+  if (sendImages.length) {
+    const uEntry = history2[history2.length - 1];
+    uEntry.images = sendImages;
+    visRenderMsgImages(
+      youBody.parentElement,
+      uEntry,
+      history2.length - 1
+    );
+  }
   saveHistory();
   const ansMax = answerMaxTokens(
     settings.chatLength,
@@ -10499,20 +10533,34 @@ async function sendChat() {
     BEHAVIOR.chat.maxTokens,
     settings.customTokens
   );
+  const fitOpts = {
+    ctxTokens: activeModelCtxTokens(),
+    systemTokens: msEstTokens(sysContent),
+    reserveTokens: ansMax
+  };
   const fitted = msHistoryForModel(
     history2,
     settings.historyTurns,
-    {
-      ctxTokens: activeModelCtxTokens(),
-      systemTokens: msEstTokens(sysContent),
-      reserveTokens: ansMax
-    }
+    fitOpts
   );
   if (fitted.trimmed)
     $("ctxMeter").textContent = "context: fitted to the active model's window - " + fitted.dropped + " older message(s) left out of this send (the full conversation is kept)";
+  let wireSrc = fitted.kept;
+  if (visHistoryHasImages(history2)) {
+    const vf = visHistoryForModel(
+      history2,
+      settings.historyTurns,
+      fitOpts
+    );
+    wireSrc = vf.kept;
+    if (vf.stripNewest)
+      addMsg("SYSTEM", "The attached image was left out of this send: it alone is larger than the active model's remaining context window. The full conversation, image included, is kept.");
+    else if (vf.imagesDropped)
+      $("ctxMeter").textContent = "context: fitted to the active model's window - " + vf.imagesDropped + " image(s) from older messages left out of this send (the full conversation is kept)";
+  }
   const messages = [
     { role: "system", content: sysContent },
-    ...fitted.kept
+    ...wireSrc.map(visWireMessage)
   ];
   const chatT0 = Date.now();
   const body = addMsg("GHOST", "", true);
@@ -26405,11 +26453,16 @@ function msNormalizeListing(raw, source) {
     source: source || "",
     activeId: "",
     ctxTokens: 0,
-    models: []
+    models: [],
+    visionEngine: false,
+    visionModel: null
   };
   if (!raw || typeof raw !== "object") return out;
   const phone = Array.isArray(raw.models) && (source === "phone" || "activeId" in raw);
   out.ctxTokens = Number(raw.ctxTokens) || (phone ? 4096 : MS_DESKTOP_CTX);
+  out.visionEngine = !!raw.visionEngine;
+  if (raw.visionModel && typeof raw.visionModel === "object")
+    out.visionModel = raw.visionModel;
   out.activeId = phone ? String(raw.activeId || "") : String(raw.active && raw.active.id || "");
   for (const m of raw.models || []) {
     if (!m || typeof m !== "object") continue;
@@ -26422,6 +26475,8 @@ function msNormalizeListing(raw, source) {
       bytes: Number(m.bytes) || 0,
       installed: !!m.installed,
       active: phone ? !!m.active : id === out.activeId,
+      vision: !!m.vision,
+      mmprojInstalled: !!m.mmprojInstalled,
       ctxTokens: Number(m.ctxTokens) || out.ctxTokens
     });
   }
@@ -26617,6 +26672,385 @@ try {
   };
 } catch (e) {
 }
+var VIS_MAX_DIM = 1024;
+var VIS_MAX_IMAGES = 3;
+var VIS_BYTE_BUDGET = 262144;
+var VIS_PATCH = 28;
+function visDownscalePlan(w, h) {
+  w = Math.max(1, Math.round(Number(w) || 0));
+  h = Math.max(1, Math.round(Number(h) || 0));
+  const longEdge = Math.max(w, h);
+  if (longEdge <= VIS_MAX_DIM)
+    return { w, h, scaled: false };
+  const k = VIS_MAX_DIM / longEdge;
+  return {
+    w: Math.max(1, Math.round(w * k)),
+    h: Math.max(1, Math.round(h * k)),
+    scaled: true
+  };
+}
+function visEncodePlan(w, h) {
+  const base = visDownscalePlan(w, h);
+  const attempts = [];
+  const scales = [1, 0.7, 0.5, 0.35];
+  const quals = [0.85, 0.65];
+  for (const s of scales) {
+    for (const q of quals) {
+      const aw = Math.max(1, Math.round(base.w * s));
+      const ah = Math.max(1, Math.round(base.h * s));
+      if (attempts.length && attempts[attempts.length - 1].w === aw && attempts[attempts.length - 1].h === ah && attempts[attempts.length - 1].q === q)
+        continue;
+      attempts.push({ w: aw, h: ah, q });
+      if (attempts.length >= 8) return attempts;
+    }
+  }
+  return attempts;
+}
+function visEstTokens(w, h) {
+  const p = visDownscalePlan(w, h);
+  return Math.ceil(p.w / VIS_PATCH) * Math.ceil(p.h / VIS_PATCH);
+}
+function visMsgTokens(m) {
+  let t = msEstTokens(m && m.content);
+  for (const im of m && m.images || [])
+    t += visEstTokens(im.w, im.h);
+  return t;
+}
+function visCapability(listing) {
+  const L = listing || {};
+  const models = Array.isArray(L.models) ? L.models : [];
+  const active = models.find((m) => m.id === L.activeId) || models.find((m) => m.active) || null;
+  if (!L.visionEngine) {
+    let text = "Vision is not available in this build of the on-device engine: the bundled llama.cpp has no multimodal (mtmd) library, so this device cannot see images yet. Your text models are unaffected.";
+    if (L.source !== "phone")
+      text = "Vision is not available with the llama-server in use: GhostIDE cannot confirm it as a multimodal (mtmd) build. The pinned llama.cpp runtime GhostIDE fetches can see images with a vision model.";
+    if (L.visionModel && L.visionModel.note)
+      text = String(L.visionModel.note);
+    return {
+      state: "no-engine",
+      active,
+      visionModel: L.visionModel || null,
+      text
+    };
+  }
+  if (!active || !active.vision) {
+    return {
+      state: "need-model",
+      active,
+      visionModel: null,
+      text: "The active model (" + (active ? active.label : "none") + ") is text-only and cannot see images. Switch to a vision model (the Model store carries Qwen2.5-VL-3B) and the image will ride along."
+    };
+  }
+  if (!active.mmprojInstalled) {
+    return {
+      state: "need-model",
+      active,
+      visionModel: null,
+      text: "The active vision model is missing its mmproj projector file, so it cannot see images yet. Re-download it from the Model store - the projector is part of the same download."
+    };
+  }
+  return {
+    state: "ready",
+    active,
+    visionModel: null,
+    text: ""
+  };
+}
+function visWireMessage(m) {
+  const imgs = m && m.images || [];
+  if (!imgs.length)
+    return { role: m.role, content: m.content };
+  const parts = [];
+  if (m.content)
+    parts.push({ type: "text", text: m.content });
+  for (const im of imgs)
+    parts.push({
+      type: "image_url",
+      image_url: { url: im.data }
+    });
+  return { role: m.role, content: parts };
+}
+function visFitHistory(msgs, opts) {
+  const o = opts || {};
+  const ctx = Number(o.ctxTokens) || 0;
+  const list = Array.isArray(msgs) ? msgs : [];
+  if (!ctx) return {
+    kept: list.slice(),
+    trimmed: false,
+    dropped: 0,
+    usedTokens: 0,
+    imagesDropped: 0,
+    stripNewest: false
+  };
+  const budget = Math.max(0, ctx - (Number(o.systemTokens) || 0) - (Number(o.reserveTokens) || 0));
+  const keptRev = [];
+  let used = 0, stripNewest = false;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const m = list[i];
+    const t = visMsgTokens(m);
+    if (!keptRev.length) {
+      if (t > budget && m && (m.images || []).length) {
+        const stripped = Object.assign({}, m);
+        delete stripped.images;
+        keptRev.push(stripped);
+        used += visMsgTokens(stripped);
+        stripNewest = true;
+        continue;
+      }
+      keptRev.push(m);
+      used += t;
+      continue;
+    }
+    if (used + t > budget) break;
+    keptRev.push(m);
+    used += t;
+  }
+  keptRev.reverse();
+  let imagesDropped = 0;
+  const keptSet = new Set(keptRev);
+  for (const m of list) {
+    if (keptSet.has(m)) continue;
+    imagesDropped += (m && m.images || []).length;
+  }
+  return {
+    kept: keptRev,
+    trimmed: keptRev.length < list.length,
+    dropped: list.length - keptRev.length,
+    usedTokens: used,
+    imagesDropped,
+    stripNewest
+  };
+}
+function visHistoryForModel(history3, turns, opts) {
+  const convo = (Array.isArray(history3) ? history3 : []).filter((m) => m && (m.role === "user" || m.role === "assistant"));
+  const t = parseInt(turns, 10);
+  const win = !t || t <= 0 ? convo : convo.slice(-t * 2);
+  return visFitHistory(win, opts);
+}
+function visHistoryHasImages(history3) {
+  return (Array.isArray(history3) ? history3 : []).some((m) => m && (m.images || []).length);
+}
+function visSessionBytes(history3) {
+  let images = 0, bytes = 0;
+  for (const m of Array.isArray(history3) ? history3 : []) {
+    for (const im of m && m.images || []) {
+      images++;
+      bytes += String(im.data || "").length;
+    }
+  }
+  return { images, bytes };
+}
+try {
+  window.__ghostVision = {
+    VIS_MAX_DIM,
+    VIS_MAX_IMAGES,
+    VIS_BYTE_BUDGET,
+    VIS_PATCH,
+    visDownscalePlan,
+    visEncodePlan,
+    visEstTokens,
+    visMsgTokens,
+    visCapability,
+    visWireMessage,
+    visFitHistory,
+    visHistoryForModel,
+    visHistoryHasImages,
+    visSessionBytes
+  };
+} catch (e) {
+}
+var pendingImages = [];
+function visCurrentCapability() {
+  if (visListingCache)
+    return visCapability(visListingCache);
+  const st = chatModelSwitcher.state;
+  return visCapability({
+    source: st.source,
+    visionEngine: false,
+    models: st.models,
+    activeId: st.activeId,
+    visionModel: null
+  });
+}
+function visRenderStrip() {
+  const strip = $("chatImgStrip");
+  if (!strip) return;
+  while (strip.firstChild) strip.removeChild(strip.firstChild);
+  if (!pendingImages.length) {
+    strip.classList.add("hidden");
+    return;
+  }
+  strip.classList.remove("hidden");
+  pendingImages.forEach((im, i) => {
+    const cell = document.createElement("div");
+    cell.className = "chatimg-thumb";
+    const img = document.createElement("img");
+    img.src = im.data;
+    img.alt = "Attached image " + (i + 1);
+    const x = document.createElement("button");
+    x.className = "chatimg-x";
+    x.textContent = "\u2715";
+    x.setAttribute(
+      "aria-label",
+      "Remove attached image " + (i + 1)
+    );
+    x.onclick = () => {
+      pendingImages.splice(i, 1);
+      visRenderStrip();
+    };
+    cell.appendChild(img);
+    cell.appendChild(x);
+    strip.appendChild(cell);
+  });
+  const note = document.createElement("div");
+  note.className = "chatimg-note dim";
+  note.textContent = "Images go only to your local model - nothing is uploaded. They are stored with this chat, downscaled (max " + VIS_MAX_DIM + "px, max " + Math.round(VIS_BYTE_BUDGET / 1024) + " KB each).";
+  strip.appendChild(note);
+}
+async function visEncodeFile(file) {
+  let bmp = null, imgEl = null;
+  try {
+    bmp = await createImageBitmap(file);
+  } catch (e) {
+  }
+  if (!bmp) {
+    imgEl = document.createElement("img");
+    const url = URL.createObjectURL(file);
+    try {
+      await new Promise((res, rej) => {
+        imgEl.onload = res;
+        imgEl.onerror = rej;
+        imgEl.src = url;
+      });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  const srcW = bmp ? bmp.width : imgEl.naturalWidth;
+  const srcH = bmp ? bmp.height : imgEl.naturalHeight;
+  if (!srcW || !srcH) return null;
+  const canvas = document.createElement("canvas");
+  const cx = canvas.getContext("2d");
+  for (const att of visEncodePlan(srcW, srcH)) {
+    canvas.width = att.w;
+    canvas.height = att.h;
+    cx.drawImage(bmp || imgEl, 0, 0, att.w, att.h);
+    const data = canvas.toDataURL("image/jpeg", att.q);
+    const bytes = Math.max(0, Math.floor(
+      (data.length - 23) * 3 / 4
+    ));
+    if (bytes <= VIS_BYTE_BUDGET)
+      return {
+        w: att.w,
+        h: att.h,
+        mime: "image/jpeg",
+        bytes,
+        data
+      };
+  }
+  return null;
+}
+async function visAddFiles(files) {
+  const list = [...files || []];
+  if (!list.length) return;
+  if (!visListingCache) {
+    try {
+      await refreshChatModels();
+    } catch (e) {
+    }
+  }
+  const cap = visCurrentCapability();
+  if (cap.state !== "ready") {
+    addMsg("SYSTEM", cap.text);
+    if (cap.state === "need-model") openModelsPanel();
+    return;
+  }
+  for (const f of list) {
+    if (pendingImages.length >= VIS_MAX_IMAGES) {
+      addMsg("SYSTEM", "At most " + VIS_MAX_IMAGES + " images ride one message - the rest were left off. They were not stored.");
+      break;
+    }
+    if (!/^image\//.test(f.type || "")) continue;
+    let enc = null;
+    try {
+      enc = await visEncodeFile(f);
+    } catch (e) {
+      enc = null;
+    }
+    if (!enc) {
+      addMsg("SYSTEM", "That image could not be prepared (unreadable, or it could not be shrunk under " + Math.round(VIS_BYTE_BUDGET / 1024) + " KB) - it was not attached.");
+      continue;
+    }
+    pendingImages.push(enc);
+  }
+  visRenderStrip();
+  if (pendingImages.length) $("chatText").focus();
+}
+function visRenderMsgImages(rowEl, entry, histIdx) {
+  if (!rowEl || !entry || !(entry.images || []).length)
+    return;
+  const row = document.createElement("div");
+  row.className = "msgimg-row";
+  entry.images.forEach((im, i) => {
+    const cell = document.createElement("div");
+    cell.className = "msgimg";
+    const img = document.createElement("img");
+    img.src = im.data;
+    img.alt = "Attached image " + (i + 1);
+    const x = document.createElement("button");
+    x.className = "msgimg-x";
+    x.textContent = "\u2715";
+    x.setAttribute(
+      "aria-label",
+      "Remove image " + (i + 1) + " from this message"
+    );
+    x.title = "Remove this image from the stored message (it will no longer be sent to the model)";
+    x.onclick = () => {
+      entry.images.splice(i, 1);
+      if (!entry.images.length) delete entry.images;
+      saveHistory();
+      cell.remove();
+      if (!row.children.length) row.remove();
+    };
+    cell.appendChild(img);
+    cell.appendChild(x);
+    row.appendChild(cell);
+  });
+  rowEl.appendChild(row);
+}
+$("chatImgBtn").onclick = async () => {
+  if (!visListingCache) {
+    try {
+      await refreshChatModels();
+    } catch (e) {
+    }
+  }
+  const cap = visCurrentCapability();
+  if (cap.state !== "ready") {
+    addMsg("SYSTEM", cap.text);
+    if (cap.state === "need-model") openModelsPanel();
+    return;
+  }
+  $("chatImgFile").click();
+};
+$("chatImgFile").addEventListener("change", async (e) => {
+  await visAddFiles(e.target.files);
+  e.target.value = "";
+});
+$("chatText").addEventListener("paste", (e) => {
+  const items = e.clipboardData && e.clipboardData.items || [];
+  const files = [];
+  for (const it of items) {
+    if (it.type && it.type.indexOf("image/") === 0) {
+      const f = it.getAsFile();
+      if (f) files.push(f);
+    }
+  }
+  if (files.length) {
+    e.preventDefault();
+    visAddFiles(files);
+  }
+});
 var ALERT_KINDS = ["agent", "plan", "tests"];
 function alertCleanName(s) {
   return String(s == null ? "" : s).replace(/\s+/g, " ").trim();

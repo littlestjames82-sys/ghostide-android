@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.47.0";
+    static final String VERSION = "3.48.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -3490,6 +3490,14 @@ public final class IdeServer {
         StringBuilder b = new StringBuilder();
         b.append("{\"ok\":true,\"platform\":\"phone\"")
          .append(",\"ctxTokens\":").append(MainActivity.N_CTX)
+         /* v3.48.0: vision capability, stated plainly.
+            The on-device llama.cpp build has no
+            multimodal (mtmd) library, so the engine
+            cannot see images in this build; every
+            chat model here is text-only. The vision
+            model descriptor rides along so the page
+            can name it and the reason precisely. */
+         .append(",\"visionEngine\":false")
          .append(",\"activeId\":").append(Json.quote(active.id))
          .append(",\"activeName\":").append(Json.quote(modelName))
          .append(",\"models\":[");
@@ -3503,11 +3511,30 @@ public final class IdeServer {
              .append(Models.ready(ctx, v))
              .append(",\"active\":")
              .append(v.id.equals(active.id))
+             .append(",\"vision\":false")
              .append(",\"ctxTokens\":")
              .append(MainActivity.N_CTX)
              .append('}');
         }
-        b.append("]}");
+        b.append("],\"visionModel\":{")
+         .append("\"id\":").append(Json.quote(Models.VISION.id))
+         .append(",\"label\":")
+         .append(Json.quote(Models.VISION.label))
+         .append(",\"vision\":true")
+         .append(",\"engineReady\":false")
+         .append(",\"installed\":false")
+         .append(",\"estBytes\":")
+         .append(Models.VISION.estBytes
+                 + Models.VISION.estMmprojBytes)
+         .append(",\"note\":").append(Json.quote(
+             "Vision is not available in this build of "
+             + "the on-device engine: the bundled "
+             + "llama.cpp has no multimodal (mtmd) "
+             + "library, so the phone cannot see "
+             + "images yet. The desktop build's model "
+             + "store carries this model as a working "
+             + "download."))
+         .append("}}");
         return b.toString();
     }
 
@@ -3584,15 +3611,80 @@ public final class IdeServer {
         }
     }
 
+    /* v3.48.0: the honest vision refusal for the
+       phone. The bundled llama.cpp build has no
+       multimodal (mtmd) library and the JNI bridge
+       has no image entry point, so an image part in
+       a chat request can never be seen here. The web
+       layer checks the capability listing first and
+       does not send images to this server; this is
+       the backstop for any client that does - it
+       answers in the stream, in the open, instead of
+       silently dropping the image and replying to
+       the text alone. */
+    static final String VISION_REFUSAL =
+        "vision is not available in this build of the "
+        + "on-device engine (the bundled llama.cpp has "
+        + "no multimodal library), so the attached "
+        + "image was NOT sent to the model. The "
+        + "desktop build can see images with a vision "
+        + "model; on the phone, describe the image in "
+        + "words for now.";
+
+    private static boolean chatHasImagePart(
+            Map<String, Object> d) {
+        for (Object o : Json.arr(d.get("messages"))) {
+            Object c = Json.obj(o).get("content");
+            if (c instanceof java.util.List) {
+                for (Object p : (java.util.List<?>) c) {
+                    if (p instanceof Map && "image_url"
+                            .equals(String.valueOf(
+                                ((Map<?, ?>) p)
+                                    .get("type"))))
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private void handleChat(final OutputStream out, byte[] body)
             throws IOException {
         Map<String, Object> d = Json.obj(Json.parse(
             new String(body, StandardCharsets.UTF_8)));
+        if (chatHasImagePart(d)) {
+            writeHead(out, 200, "text/event-stream");
+            writeSse(out, "[model error: " + VISION_REFUSAL + "]");
+            byte[] doneBytes = "data: [DONE]\n\n"
+                .getBytes(StandardCharsets.UTF_8);
+            synchronized (out) {
+                out.write(doneBytes); out.flush();
+            }
+            return;
+        }
         StringBuilder prompt = new StringBuilder();
         for (Object o : Json.arr(d.get("messages"))) {
             Map<String, Object> m = Json.obj(o);
             String role = Json.str(m, "role", "user");
             String content = Json.str(m, "content", "");
+            if (content.isEmpty()
+                    && m.get("content")
+                        instanceof java.util.List) {
+                /* v3.48.0: a text-only parts array
+                   (no image parts - those were refused
+                   above) flattens to its text parts
+                   instead of vanishing. */
+                StringBuilder flat = new StringBuilder();
+                for (Object p : (java.util.List<?>)
+                        m.get("content")) {
+                    if (p instanceof Map && "text".equals(
+                            String.valueOf(((Map<?, ?>) p)
+                                .get("type"))))
+                        flat.append(String.valueOf(
+                            ((Map<?, ?>) p).get("text")));
+                }
+                content = flat.toString();
+            }
             prompt.append("<|im_start|>").append(role).append('\n')
                   .append(content).append("<|im_end|>\n");
         }

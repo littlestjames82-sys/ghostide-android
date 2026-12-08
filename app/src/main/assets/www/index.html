@@ -257,9 +257,12 @@ setTimeout(function () {
     <div class="panel-head"><span id="chatHeadTxt">GHOST CHAT</span> <span><select id="chatModelSel" aria-label="Chat model" class="modelsel" title="Chat model - switch without losing this conversation"><option value="">model…</option></select> <span id="chatModelState" class="dim"></span> <button id="fsDown" title="Smaller chat text">A-</button> <button id="fsUp" title="Bigger chat text">A+</button> <button id="chatCollapseBtn" title="Collapse chat (wide screens)" aria-label="Collapse chat pane">»</button> <button id="chatToggle" aria-label="Collapse chat">▾</button></span></div>
     <div id="chatLog" role="log" aria-live="polite" aria-label="Chat messages"></div>
     <button id="jumpLatest" class="hidden">↓ Latest</button>
+    <div id="chatImgStrip" class="hidden" aria-label="Attached images"></div>
     <div class="chat-input">
       <textarea id="chatText" aria-label="Message to Ghost" rows="3" placeholder="Ask about your code… (Enter to send, Shift+Enter for newline)"></textarea>
       <button id="mentionBtn" title="Attach a file to the message (@file)">@ File</button>
+      <button id="chatImgBtn" aria-label="Attach an image" title="Attach an image - it goes only to your local model, nothing is uploaded">📷</button>
+      <input type="file" id="chatImgFile" accept="image/*" multiple class="hidden" aria-label="Choose images to attach">
       <button id="chatMic" aria-label="Dictate a message" title="Dictate a message (phone)">🎤</button>
       <button id="chatSend" class="primary">Send</button>
     </div>

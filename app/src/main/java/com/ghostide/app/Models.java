@@ -102,6 +102,72 @@ public final class Models {
 
     public static final Variant[] ALL = { V05, V15, V3, V7 };
 
+    /* v3.48.0: the vision model descriptor. A VL
+       model is TWO files - the model GGUF plus its
+       mmproj projector - so it is NOT a Variant and
+       deliberately NOT in ALL: the chat store, the
+       RAM recommendation and the switcher only ever
+       see text models, and DownloadService's exact
+       size+SHA-256 discipline cannot describe a pair
+       whose pins GhostIDE has not verified.
+       The sizes below are ESTIMATES from the model's
+       public specs (labelled as such wherever they
+       are shown); there are no pins. The URLs follow
+       the store's existing source pattern (the
+       official Qwen Hugging Face repos).
+       Why it is not downloadable from the phone: the
+       on-device llama.cpp build in this app has no
+       multimodal (mtmd) library - libllama loads the
+       model, but nothing in the JNI bridge can feed
+       it an image (see KNOWN_ISSUES). Offering a
+       ~2.6 GB download the phone cannot use would be
+       a trap, so the phone store does not offer it;
+       the desktop build's store carries the same
+       entry as a working download. The descriptor
+       exists so the phone can name the model, its
+       size and the exact reason, in the chat listing
+       (IdeServer's visionModel object). */
+    public static final class VisionModel {
+        public final String id;
+        public final String label;
+        public final String fileName;
+        public final String url;
+        public final String mmprojFileName;
+        public final String mmprojUrl;
+        public final long estBytes;
+        public final long estMmprojBytes;
+        public final boolean pinsVerified;
+
+        VisionModel(String id, String label,
+                String fileName, String url,
+                String mmprojFileName, String mmprojUrl,
+                long estBytes, long estMmprojBytes,
+                boolean pinsVerified) {
+            this.id = id;
+            this.label = label;
+            this.fileName = fileName;
+            this.url = url;
+            this.mmprojFileName = mmprojFileName;
+            this.mmprojUrl = mmprojUrl;
+            this.estBytes = estBytes;
+            this.estMmprojBytes = estMmprojBytes;
+            this.pinsVerified = pinsVerified;
+        }
+    }
+
+    public static final VisionModel VISION = new VisionModel(
+        "vl3b",
+        "Qwen2.5-VL-3B (vision)",
+        "Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf",
+        "https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct-GGUF"
+            + "/resolve/main/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf",
+        "mmproj-Qwen2.5-VL-3B-Instruct-f16.gguf",
+        "https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct-GGUF"
+            + "/resolve/main/mmproj-Qwen2.5-VL-3B-Instruct-f16.gguf",
+        1930000000L,
+        670000000L,
+        false);
+
     public static Variant byId(String id) {
         for (Variant v : ALL) if (v.id.equals(id)) return v;
         return V15;

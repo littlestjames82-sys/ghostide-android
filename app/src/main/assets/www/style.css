@@ -194,6 +194,9 @@ main { flex: 1; display: flex; min-height: 0; }
      either pane be squeezed to a sliver when the run /
      terminal panes stacked into the same column. */
   #editor, #splitCol { min-height: 140px; }
+  /* v3.48.0: vision remove buttons get a full-size
+     touch target on small screens. */
+  .chatimg-x, .msgimg-x { min-width: 40px; min-height: 40px; }
 }
 /* v3.30.0 UX pass: side-by-side split (the default row
    direction, i.e. landscape / wide viewports - the
@@ -282,6 +285,19 @@ main { flex: 1; display: flex; min-height: 0; }
 }
 .msg pre button { margin-top: 6px; padding: 3px 8px; font-size: 11px; }
 .chat-input { display: flex; gap: 8px; margin-top: 8px; }
+/* v3.48.0: vision attach - pending-image strip over
+   the composer and the thumbnails inside sent
+   messages. */
+#chatImgStrip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: flex-start; }
+#chatImgStrip.hidden { display: none; }
+.chatimg-note { flex-basis: 100%; font-size: 11px; }
+.chatimg-thumb { position: relative; width: 64px; height: 64px; }
+.chatimg-thumb img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }
+.chatimg-x { position: absolute; top: -6px; right: -6px; min-width: 24px; min-height: 24px; border-radius: 999px; padding: 0 5px; line-height: 1; }
+.msgimg-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.msgimg { position: relative; }
+.msgimg img { max-width: 240px; max-height: 240px; border-radius: 8px; border: 1px solid var(--line); display: block; }
+.msgimg-x { position: absolute; top: -6px; right: -6px; min-width: 24px; min-height: 24px; border-radius: 999px; padding: 0 5px; line-height: 1; }
 .chat-input textarea {
   flex: 1; background: var(--bg); color: #e6e6e6; border: 1px solid var(--line);
   border-radius: 6px; padding: 8px; resize: vertical; font-family: inherit; font-size: 13px;

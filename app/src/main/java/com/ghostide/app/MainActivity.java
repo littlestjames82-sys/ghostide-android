@@ -81,6 +81,15 @@ public class MainActivity extends Activity {
     private static final int REQ_EXPORT = 102;
     private static final int REQ_SPEECH = 103;
     private static final int REQ_MIC_PERM = 104;
+    /* v3.48.0: the WebView file chooser (image attach
+       in chat, and the page's other file inputs - task
+       import, theme file, settings import - which
+       silently did nothing without it). The system
+       picker grants per-URI read access; the app
+       needs and asks for NO storage permission. */
+    private static final int REQ_FILE_CHOOSER = 105;
+    private android.webkit.ValueCallback<android.net.Uri[]>
+        fileChooserCallback;
     private String voiceTarget = "chat";
     /* Mobile Cycle 2 (M7): the composer dictation
        session (in-process SpeechRecognizer). The legacy
@@ -833,6 +842,59 @@ public class MainActivity extends Activity {
            more, so every one of those buttons looked dead on the
            phone. Bridge them to real dialogs. */
         webView.setWebChromeClient(new WebChromeClient() {
+            /* v3.48.0: without onShowFileChooser the
+               page's <input type="file"> elements are
+               dead on the phone. The chooser is the
+               system document picker: the user picks,
+               Android grants this app read access to
+               exactly those URIs, and no storage
+               permission is involved. The MIME type
+               comes from the input's accept list (the
+               first real MIME type in it; extension
+               entries like ".json" are skipped over). */
+            @Override
+            public boolean onShowFileChooser(
+                    WebView view,
+                    android.webkit.ValueCallback<android.net.Uri[]>
+                        callback,
+                    FileChooserParams params) {
+                if (fileChooserCallback != null) {
+                    fileChooserCallback.onReceiveValue(null);
+                }
+                fileChooserCallback = callback;
+                String type = "*/*";
+                try {
+                    String[] accepts = params.getAcceptTypes();
+                    if (accepts != null) {
+                        for (String a : accepts) {
+                            if (a != null && a.contains("/")) {
+                                type = a.trim();
+                                break;
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {}
+                Intent pick = new Intent(
+                    Intent.ACTION_OPEN_DOCUMENT);
+                pick.addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType(type);
+                try {
+                    if (params.getMode()
+                            == FileChooserParams
+                                .MODE_OPEN_MULTIPLE)
+                        pick.putExtra(
+                            Intent.EXTRA_ALLOW_MULTIPLE, true);
+                } catch (Exception ignored) {}
+                try {
+                    startActivityForResult(pick,
+                        REQ_FILE_CHOOSER);
+                } catch (Exception e) {
+                    fileChooserCallback = null;
+                    callback.onReceiveValue(null);
+                }
+                return true;
+            }
+
             @Override
             public boolean onJsAlert(WebView view, String url,
                     String message, final JsResult result) {
@@ -2214,6 +2276,37 @@ public class MainActivity extends Activity {
                     heard = all.get(0);
             }
             deliverVoice(heard);
+            return;
+        }
+        if (req == REQ_FILE_CHOOSER) {
+            /* v3.48.0: hand the picked URIs (one,
+               many via the clip data, or none when the
+               user backed out) to the page's file
+               input, exactly once. */
+            android.webkit.ValueCallback<android.net.Uri[]>
+                cb = fileChooserCallback;
+            fileChooserCallback = null;
+            if (cb != null) {
+                android.net.Uri[] uris = null;
+                if (res == RESULT_OK && data != null) {
+                    java.util.ArrayList<android.net.Uri>
+                        picked =
+                        new java.util.ArrayList<>();
+                    if (data.getClipData() != null) {
+                        for (int i = 0; i < data
+                                .getClipData()
+                                .getItemCount(); i++)
+                            picked.add(data.getClipData()
+                                .getItemAt(i).getUri());
+                    } else if (data.getData() != null) {
+                        picked.add(data.getData());
+                    }
+                    if (!picked.isEmpty())
+                        uris = picked.toArray(
+                            new android.net.Uri[0]);
+                }
+                cb.onReceiveValue(uris);
+            }
             return;
         }
         if (res != RESULT_OK || data == null || data.getData() == null) return;
