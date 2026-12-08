@@ -6,6 +6,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -188,6 +190,29 @@ public class MainActivity extends Activity {
         GhostWidgetProvider.refreshAll(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
+        /* v3.41.0: a Java crash last session left its
+           report in files/last_crash.txt (written by
+           GhostApp's uncaught-exception handler). Claim
+           it BEFORE anything else starts: CrashLog
+           .consume() reads the report and deletes the
+           file as it loads, so if this screen - or the
+           boot behind it - crashes again, the next
+           launch shows that NEW crash, never this same
+           report twice (the anti-loop rule, documented
+           in CrashLog). The IDE is one tap away on the
+           screen's Dismiss button. */
+        String crashReport = CrashLog.consume(getFilesDir());
+        if (crashReport != null) {
+            showCrashScreen(crashReport);
+            return;
+        }
+        startAfterCrashCheck();
+    }
+
+    /* The normal startup tail, shared by onCreate when
+       no crash is waiting and by the crash screen's
+       Dismiss button. */
+    private void startAfterCrashCheck() {
         seedWorkspace();
         if (!LlamaBrain.LIBS_LOADED) {
             showMessage("On-device engine failed to load",
@@ -336,6 +361,84 @@ public class MainActivity extends Activity {
         lp.topMargin = 24;
         b.setLayoutParams(lp);
         root.addView(b);
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(BG);
+        sv.addView(root);
+        setContentView(sv);
+    }
+
+    /* v3.41.0: the crash screen. Shown before the IDE
+       when GhostApp's handler left a report from the
+       last session; the report was already claimed by
+       CrashLog.consume() in onCreate (the file is
+       cleared on display - the anti-loop rule), so this
+       screen works on the in-memory copy. The copy is
+       explicit about privacy: the report stays on the
+       phone unless the user shares or copies it
+       somewhere themselves. Nothing is sent anywhere
+       automatically. */
+    private void showCrashScreen(final String report) {
+        LinearLayout root = screen();
+        root.addView(text("👻 GhostIDE", 24, FG));
+        root.addView(text("GhostIDE crashed last time", 18, FG));
+        TextView intro = text(
+            "Something went wrong in the app itself last "
+            + "session. The report below says what happened. "
+            + "It is stored only on this phone - nothing is "
+            + "sent anywhere unless you tap Share or Copy "
+            + "and choose where it goes yourself. Sharing "
+            + "it with the developer is the fastest way to "
+            + "get the crash fixed.", 14, DIM);
+        LinearLayout.LayoutParams ilp =
+            new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.topMargin = 24;
+        intro.setLayoutParams(ilp);
+        root.addView(intro);
+        TextView body = text(report, 12, DIM);
+        LinearLayout.LayoutParams blp =
+            new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = 24;
+        body.setLayoutParams(blp);
+        root.addView(body);
+        Button share = button("Share report");
+        share.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_SUBJECT,
+                    "GhostIDE crash report");
+                send.putExtra(Intent.EXTRA_TEXT, report);
+                startActivity(Intent.createChooser(send,
+                    "Share crash report"));
+            }
+        });
+        root.addView(share);
+        Button copy = button("Copy report");
+        copy.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                ClipboardManager cm = (ClipboardManager)
+                    getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText(
+                        "GhostIDE crash report", report));
+                    Toast.makeText(MainActivity.this,
+                        "Crash report copied.",
+                        Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        root.addView(copy);
+        Button dismiss = button("Dismiss - continue to GhostIDE");
+        dismiss.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startAfterCrashCheck();
+            }
+        });
+        root.addView(dismiss);
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(BG);
         sv.addView(root);

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="239"
-    android:versionName="3.40.0"
+    android:versionCode="240"
+    android:versionName="3.41.0"
     package="com.ghostide.app">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -25,7 +25,14 @@
         </intent>
     </queries>
 
+    <!-- v3.41: GhostApp installs the Java-side crash
+         catcher (uncaught-exception handler writing
+         files/last_crash.txt) before anything else runs.
+         Needs no permission; the report leaves the phone
+         only when the user shares it from the crash
+         screen. -->
     <application
+        android:name=".GhostApp"
         android:allowBackup="false"
         android:extractNativeLibs="true"
         android:icon="@mipmap/ic_launcher"

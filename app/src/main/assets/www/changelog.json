@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.41.0",
+   "date": "Dec 8, 2026",
+   "goal": "Java-side crash catcher (Wave 2 opens)",
+   "summary": "Both trains bumped together per check_versions.py: 3.40.0 -> 3.41.0, Android versionCode 239 -> 240; the five Python health-version pins moved to 3.41.0, the cycle1 update-feed fixture moved ahead one train to 3.42.0, an"
+  },
+  {
    "version": "3.40.0",
    "date": "Dec 8, 2026",
    "goal": "TalkBack / accessibility audit + fixes (Wave 1 complete)",
