@@ -2679,6 +2679,7 @@ var autoCloseTags2 = /* @__PURE__ */ EditorView.inputHandler.of((view, from, to,
 });
 
 export {
+  parser,
   javascript,
   css,
   htmlCompletionSource,

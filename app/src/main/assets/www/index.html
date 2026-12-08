@@ -493,6 +493,16 @@ setTimeout(function () {
     <button id="findPrev" title="Previous match">↑ Prev</button>
     <button id="findNext" title="Next match">↓ Next</button>
   </div>
+  <input id="findAstPattern" aria-label="Structural (AST) search pattern" placeholder="AST pattern, e.g. console.log($X) - $NAME = any node, $$$ = any sequence">
+  <div class="find-btns">
+    <button id="findAst" title="Structural search: the pattern and the code are parsed with the real Lezer grammars (JavaScript/TypeScript, Python) and the trees are matched - hits inside comments and strings never match">🧩 AST</button>
+    <select id="findAstScope" aria-label="Structural search scope">
+      <option value="current">current file</option>
+      <option value="open">open files</option>
+      <option value="project">whole project</option>
+    </select>
+  </div>
+  <p id="findAstLang" class="dim" style="margin:0"></p>
   <div id="findResults"></div>
 </div>
 <div id="toolsPanel" class="hidden">

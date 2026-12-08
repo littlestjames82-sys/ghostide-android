@@ -1,7 +1,7 @@
 import {
   html,
   htmlCompletionSource
-} from "./chunk-D4GJKSF7.js";
+} from "./chunk-3454Q7HK.js";
 import {
   CompletionContext
 } from "./chunk-VOMURBBD.js";

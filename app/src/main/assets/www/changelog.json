@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.53.0",
+   "date": "Dec 8, 2026",
+   "goal": "Structural (AST) search",
+   "summary": "Structural (AST) search (Wave 3). The find panel gains an AST mode (@@ASTSEARCH@@ pure block + glue): the pattern is a code snippet with metavariables - $NAME matches any single node, $$$ (or $$$NAME) matches any sequenc"
+  },
+  {
    "version": "3.52.0",
    "date": "Dec 8, 2026",
    "goal": "Agent checkpoints",

@@ -1,8 +1,9 @@
 import {
   css,
   html,
-  javascript
-} from "./chunks/chunk-D4GJKSF7.js";
+  javascript,
+  parser
+} from "./chunks/chunk-3454Q7HK.js";
 import {
   autocompletion,
   closeBrackets,
@@ -3394,7 +3395,7 @@ var pythonHighlighting = styleTags({
   ", ;": tags.separator
 });
 var spec_identifier = { __proto__: null, await: 44, or: 54, and: 56, in: 60, not: 62, is: 64, if: 70, else: 72, lambda: 76, yield: 94, from: 96, async: 102, for: 104, None: 162, True: 164, False: 164, del: 178, pass: 182, break: 186, continue: 190, return: 194, raise: 202, import: 206, as: 208, global: 212, nonlocal: 214, assert: 218, type: 223, elif: 236, while: 240, try: 246, except: 248, finally: 250, with: 254, def: 258, class: 268, match: 279, case: 285 };
-var parser = LRParser.deserialize({
+var parser2 = LRParser.deserialize({
   version: 14,
   states: "##jQ`QeOOP$}OSOOO&WQtO'#HUOOQS'#Co'#CoOOQS'#Cp'#CpO'vQdO'#CnO*UQtO'#HTOOQS'#HU'#HUOOQS'#DU'#DUOOQS'#HT'#HTO*rQdO'#D_O+VQdO'#DfO+gQdO'#DjO+zOWO'#DuO,VOWO'#DvO.[QtO'#GuOOQS'#Gu'#GuO'vQdO'#GtO0ZQtO'#GtOOQS'#Eb'#EbO0rQdO'#EcOOQS'#Gs'#GsO0|QdO'#GrOOQV'#Gr'#GrO1XQdO'#FYOOQS'#G^'#G^O1^QdO'#FXOOQV'#IS'#ISOOQV'#Gq'#GqOOQV'#Fq'#FqQ`QeOOO'vQdO'#CqO1lQdO'#C}O1sQdO'#DRO2RQdO'#HYO2cQtO'#EVO'vQdO'#EWOOQS'#EY'#EYOOQS'#E['#E[OOQS'#E^'#E^O2wQdO'#E`O3_QdO'#EdO3rQdO'#EfO3zQtO'#EfO1XQdO'#EiO0rQdO'#ElO1XQdO'#EnO0rQdO'#EtO0rQdO'#EwO4VQdO'#EyO4^QdO'#FOO4iQdO'#EzO0rQdO'#FOO1XQdO'#FQO1XQdO'#FVO4nQdO'#F[P4uOdO'#GpPOOO)CBd)CBdOOQS'#Ce'#CeOOQS'#Cf'#CfOOQS'#Cg'#CgOOQS'#Ch'#ChOOQS'#Ci'#CiOOQS'#Cj'#CjOOQS'#Cl'#ClO'vQdO,59OO'vQdO,59OO'vQdO,59OO'vQdO,59OO'vQdO,59OO'vQdO,59OO5TQdO'#DoOOQS,5:Y,5:YO5hQdO'#HdOOQS,5:],5:]O5uQ!fO,5:]O5zQtO,59YO1lQdO,59bO1lQdO,59bO1lQdO,59bO8jQdO,59bO8oQdO,59bO8vQdO,59jO8}QdO'#HTO:TQdO'#HSOOQS'#HS'#HSOOQS'#D['#D[O:lQdO,59aO'vQdO,59aO:zQdO,59aOOQS,59y,59yO;PQdO,5:RO'vQdO,5:ROOQS,5:Q,5:QO;_QdO,5:QO;dQdO,5:XO'vQdO,5:XO'vQdO,5:VOOQS,5:U,5:UO;uQdO,5:UO;zQdO,5:WOOOW'#Fy'#FyO<POWO,5:aOOQS,5:a,5:aO<[QdO'#HwOOOW'#Dw'#DwOOOW'#Fz'#FzO<lOWO,5:bOOQS,5:b,5:bOOQS'#F}'#F}O<zQtO,5:iO?lQtO,5=`O@VQ#xO,5=`O@vQtO,5=`OOQS,5:},5:}OA_QeO'#GWOBqQdO,5;^OOQV,5=^,5=^OB|QtO'#IPOCkQdO,5;tOOQS-E:[-E:[OOQV,5;s,5;sO4dQdO'#FQOOQV-E9o-E9oOCsQtO,59]OEzQtO,59iOFeQdO'#HVOFpQdO'#HVO1XQdO'#HVOF{QdO'#DTOGTQdO,59mOGYQdO'#HZO'vQdO'#HZO0rQdO,5=tOOQS,5=t,5=tO0rQdO'#EROOQS'#ES'#ESOGwQdO'#GPOHXQdO,58|OHXQdO,58|O*xQdO,5:oOHgQtO'#H]OOQS,5:r,5:rOOQS,5:z,5:zOHzQdO,5;OOI]QdO'#IOO1XQdO'#H}OOQS,5;Q,5;QOOQS'#GT'#GTOIqQtO,5;QOJPQdO,5;QOJUQdO'#IQOOQS,5;T,5;TOJdQdO'#H|OOQS,5;W,5;WOJuQdO,5;YO4iQdO,5;`O4iQdO,5;cOJ}QtO'#ITO'vQdO'#ITOKXQdO,5;eO4VQdO,5;eO0rQdO,5;jO1XQdO,5;lOK^QeO'#EuOLjQgO,5;fO!!kQdO'#IUO4iQdO,5;jO!!vQdO,5;lO!#OQdO,5;qO!#ZQtO,5;vO'vQdO,5;vPOOO,5=[,5=[P!#bOSO,5=[P!#jOdO,5=[O!&bQtO1G.jO!&iQtO1G.jO!)YQtO1G.jO!)dQtO1G.jO!+}QtO1G.jO!,bQtO1G.jO!,uQdO'#HcO!-TQtO'#GuO0rQdO'#HcO!-_QdO'#HbOOQS,5:Z,5:ZO!-gQdO,5:ZO!-lQdO'#HeO!-wQdO'#HeO!.[QdO,5>OOOQS'#Ds'#DsOOQS1G/w1G/wOOQS1G.|1G.|O!/[QtO1G.|O!/cQtO1G.|O1lQdO1G.|O!0OQdO1G/UOOQS'#DZ'#DZO0rQdO,59tOOQS1G.{1G.{O!0VQdO1G/eO!0gQdO1G/eO!0oQdO1G/fO'vQdO'#H[O!0tQdO'#H[O!0yQtO1G.{O!1ZQdO,59iO!2aQdO,5=zO!2qQdO,5=zO!2yQdO1G/mO!3OQtO1G/mOOQS1G/l1G/lO!3`QdO,5=uO!4VQdO,5=uO0rQdO1G/qO!4tQdO1G/sO!4yQtO1G/sO!5ZQtO1G/qOOQS1G/p1G/pOOQS1G/r1G/rOOOW-E9w-E9wOOQS1G/{1G/{O!5kQdO'#HxO0rQdO'#HxO!5|QdO,5>cOOOW-E9x-E9xOOQS1G/|1G/|OOQS-E9{-E9{O!6[Q#xO1G2zO!6{QtO1G2zO'vQdO,5<jOOQS,5<j,5<jOOQS-E9|-E9|OOQS,5<r,5<rOOQS-E:U-E:UOOQV1G0x1G0xO1XQdO'#GRO!7dQtO,5>kOOQS1G1`1G1`O!8RQdO1G1`OOQS'#DV'#DVO0rQdO,5=qOOQS,5=q,5=qO!8WQdO'#FrO!8cQdO,59oO!8kQdO1G/XO!8uQtO,5=uOOQS1G3`1G3`OOQS,5:m,5:mO!9fQdO'#GtOOQS,5<k,5<kOOQS-E9}-E9}O!9wQdO1G.hOOQS1G0Z1G0ZO!:VQdO,5=wO!:gQdO,5=wO0rQdO1G0jO0rQdO1G0jO!:xQdO,5>jO!;ZQdO,5>jO1XQdO,5>jO!;lQdO,5>iOOQS-E:R-E:RO!;qQdO1G0lO!;|QdO1G0lO!<RQdO,5>lO!<aQdO,5>lO!<oQdO,5>hO!=VQdO,5>hO!=hQdO'#EpO0rQdO1G0tO!=sQdO1G0tO!=xQgO1G0zO!AvQgO1G0}O!EqQdO,5>oO!E{QdO,5>oO!FTQtO,5>oO0rQdO1G1PO!F_QdO1G1PO4iQdO1G1UO!!vQdO1G1WOOQV,5;a,5;aO!FdQfO,5;aO!FiQgO1G1QO!JjQdO'#GZO4iQdO1G1QO4iQdO1G1QO!JzQdO,5>pO!KXQdO,5>pO1XQdO,5>pOOQV1G1U1G1UO!KaQdO'#FSO!KrQ!fO1G1WO!KzQdO1G1WOOQV1G1]1G1]O4iQdO1G1]O!LPQdO1G1]O!LXQdO'#F^OOQV1G1b1G1bO!#ZQtO1G1bPOOO1G2v1G2vP!L^OSO1G2vOOQS,5=},5=}OOQS'#Dp'#DpO0rQdO,5=}O!LfQdO,5=|O!LyQdO,5=|OOQS1G/u1G/uO!MRQdO,5>PO!McQdO,5>PO!MkQdO,5>PO!NOQdO,5>PO!N`QdO,5>POOQS1G3j1G3jOOQS7+$h7+$hO!8kQdO7+$pO#!RQdO1G.|O#!YQdO1G.|OOQS1G/`1G/`OOQS,5<`,5<`O'vQdO,5<`OOQS7+%P7+%PO#!aQdO7+%POOQS-E9r-E9rOOQS7+%Q7+%QO#!qQdO,5=vO'vQdO,5=vOOQS7+$g7+$gO#!vQdO7+%PO##OQdO7+%QO##TQdO1G3fOOQS7+%X7+%XO##eQdO1G3fO##mQdO7+%XOOQS,5<_,5<_O'vQdO,5<_O##rQdO1G3aOOQS-E9q-E9qO#$iQdO7+%]OOQS7+%_7+%_O#$wQdO1G3aO#%fQdO7+%_O#%kQdO1G3gO#%{QdO1G3gO#&TQdO7+%]O#&YQdO,5>dO#&sQdO,5>dO#&sQdO,5>dOOQS'#Dx'#DxO#'UO&jO'#DzO#'aO`O'#HyOOOW1G3}1G3}O#'fQdO1G3}O#'nQdO1G3}O#'yQ#xO7+(fO#(jQtO1G2UP#)TQdO'#GOOOQS,5<m,5<mOOQS-E:P-E:POOQS7+&z7+&zOOQS1G3]1G3]OOQS,5<^,5<^OOQS-E9p-E9pOOQS7+$s7+$sO#)bQdO,5=`O#){QdO,5=`O#*^QtO,5<aO#*qQdO1G3cOOQS-E9s-E9sOOQS7+&U7+&UO#+RQdO7+&UO#+aQdO,5<nO#+uQdO1G4UOOQS-E:Q-E:QO#,WQdO1G4UOOQS1G4T1G4TOOQS7+&W7+&WO#,iQdO7+&WOOQS,5<p,5<pO#,tQdO1G4WOOQS-E:S-E:SOOQS,5<l,5<lO#-SQdO1G4SOOQS-E:O-E:OO1XQdO'#EqO#-jQdO'#EqO#-uQdO'#IRO#-}QdO,5;[OOQS7+&`7+&`O0rQdO7+&`O#.SQgO7+&fO!JmQdO'#GXO4iQdO7+&fO4iQdO7+&iO#2QQtO,5<tO'vQdO,5<tO#2[QdO1G4ZOOQS-E:W-E:WO#2fQdO1G4ZO4iQdO7+&kO0rQdO7+&kOOQV7+&p7+&pO!KrQ!fO7+&rO!KzQdO7+&rO`QeO1G0{OOQV-E:X-E:XO4iQdO7+&lO4iQdO7+&lOOQV,5<u,5<uO#2nQdO,5<uO!JmQdO,5<uOOQV7+&l7+&lO#2yQgO7+&lO#6tQdO,5<vO#7PQdO1G4[OOQS-E:Y-E:YO#7^QdO1G4[O#7fQdO'#IWO#7tQdO'#IWO1XQdO'#IWOOQS'#IW'#IWO#8PQdO'#IVOOQS,5;n,5;nO#8XQdO,5;nO0rQdO'#FUOOQV7+&r7+&rO4iQdO7+&rOOQV7+&w7+&wO4iQdO7+&wO#8^QfO,5;xOOQV7+&|7+&|POOO7+(b7+(bO#8cQdO1G3iOOQS,5<c,5<cO#8qQdO1G3hOOQS-E9u-E9uO#9UQdO,5<dO#9aQdO,5<dO#9tQdO1G3kOOQS-E9v-E9vO#:UQdO1G3kO#:^QdO1G3kO#:nQdO1G3kO#:UQdO1G3kOOQS<<H[<<H[O#:yQtO1G1zOOQS<<Hk<<HkP#;WQdO'#FtO8vQdO1G3bO#;eQdO1G3bO#;jQdO<<HkOOQS<<Hl<<HlO#;zQdO7+)QOOQS<<Hs<<HsO#<[QtO1G1yP#<{QdO'#FsO#=YQdO7+)RO#=jQdO7+)RO#=rQdO<<HwO#=wQdO7+({OOQS<<Hy<<HyO#>nQdO,5<bO'vQdO,5<bOOQS-E9t-E9tOOQS<<Hw<<HwOOQS,5<g,5<gO0rQdO,5<gO#>sQdO1G4OOOQS-E9y-E9yO#?^QdO1G4OO<[QdO'#H{OOOO'#D{'#D{OOOO'#F|'#F|O#?oO&jO,5:fOOOW,5>e,5>eOOOW7+)i7+)iO#?zQdO7+)iO#@SQdO1G2zO#@mQdO1G2zP'vQdO'#FuO0rQdO<<IpO1XQdO1G2YP1XQdO'#GSO#AOQdO7+)pO#AaQdO7+)pOOQS<<Ir<<IrP1XQdO'#GUP0rQdO'#GQOOQS,5;],5;]O#ArQdO,5>mO#BQQdO,5>mOOQS1G0v1G0vOOQS<<Iz<<IzOOQV-E:V-E:VO4iQdO<<JQOOQV,5<s,5<sO4iQdO,5<sOOQV<<JQ<<JQOOQV<<JT<<JTO#BYQtO1G2`P#BdQdO'#GYO#BkQdO7+)uO#BuQgO<<JVO4iQdO<<JVOOQV<<J^<<J^O4iQdO<<J^O!KrQ!fO<<J^O#FpQgO7+&gOOQV<<JW<<JWO#FzQgO<<JWOOQV1G2a1G2aO1XQdO1G2aO#JuQdO1G2aO4iQdO<<JWO1XQdO1G2bP0rQdO'#G[O#KQQdO7+)vO#K_QdO7+)vOOQS'#FT'#FTO0rQdO,5>rO#KgQdO,5>rO#KrQdO,5>rO#K}QdO,5>qO#L`QdO,5>qOOQS1G1Y1G1YOOQS,5;p,5;pOOQV<<Jc<<JcO#LhQdO1G1dOOQS7+)T7+)TP#LmQdO'#FwO#L}QdO1G2OO#MbQdO1G2OO#MrQdO1G2OP#M}QdO'#FxO#N[QdO7+)VO#NlQdO7+)VO#NlQdO7+)VO#NtQdO7+)VO$ UQdO7+(|O8vQdO7+(|OOQSAN>VAN>VO$ oQdO<<LmOOQSAN>cAN>cO0rQdO1G1|O$!PQtO1G1|P$!ZQdO'#FvOOQS1G2R1G2RP$!hQdO'#F{O$!uQdO7+)jO$#`QdO,5>gOOOO-E9z-E9zOOOW<<MT<<MTO$#nQdO7+(fOOQSAN?[AN?[OOQS7+'t7+'tO$$XQdO<<M[OOQS,5<q,5<qO$$jQdO1G4XOOQS-E:T-E:TOOQVAN?lAN?lOOQV1G2_1G2_O4iQdOAN?qO$$xQgOAN?qOOQVAN?xAN?xO4iQdOAN?xOOQV<<JR<<JRO4iQdOAN?rO4iQdO7+'{OOQV7+'{7+'{O1XQdO7+'{OOQVAN?rAN?rOOQS7+'|7+'|O$(sQdO<<MbOOQS1G4^1G4^O0rQdO1G4^OOQS,5<w,5<wO$)QQdO1G4]OOQS-E:Z-E:ZOOQU'#G_'#G_O$)cQfO7+'OO$)nQdO'#F_O$*uQdO7+'jO$+VQdO7+'jOOQS7+'j7+'jO$+bQdO<<LqO$+rQdO<<LqO$+rQdO<<LqO$+zQdO'#H^OOQS<<Lh<<LhO$,UQdO<<LhOOQS7+'h7+'hOOQS'#D|'#D|OOOO1G4R1G4RO$,oQdO1G4RO$,wQdO1G4RP!=hQdO'#GVOOQVG25]G25]O4iQdOG25]OOQVG25dG25dOOQVG25^G25^OOQV<<Kg<<KgO4iQdO<<KgOOQS7+)x7+)xP$-SQdO'#G]OOQU-E:]-E:]OOQV<<Jj<<JjO$-vQtO'#FaOOQS'#Fc'#FcO$.WQdO'#FbO$.xQdO'#FbOOQS'#Fb'#FbO$.}QdO'#IYO$)nQdO'#FiO$)nQdO'#FiO$/fQdO'#FjO$)nQdO'#FkO$/mQdO'#IZOOQS'#IZ'#IZO$0[QdO,5;yOOQS<<KU<<KUO$0dQdO<<KUO$0tQdOANB]O$1UQdOANB]O$1^QdO'#H_OOQS'#H_'#H_O1sQdO'#DcO$1wQdO,5=xOOQSANBSANBSOOOO7+)m7+)mO$2`QdO7+)mOOQVLD*wLD*wOOQVANARANARO5uQ!fO'#GaO$2hQtO,5<SO$)nQdO'#FmOOQS,5<W,5<WOOQS'#Fd'#FdO$3YQdO,5;|O$3_QdO,5;|OOQS'#Fg'#FgO$)nQdO'#G`O$4PQdO,5<QO$4kQdO,5>tO$4{QdO,5>tO1XQdO,5<PO$5^QdO,5<TO$5cQdO,5<TO$)nQdO'#I[O$5hQdO'#I[O$5mQdO,5<UOOQS,5<V,5<VO0rQdO'#FpOOQU1G1e1G1eO4iQdO1G1eOOQSAN@pAN@pO$5rQdOG27wO$6SQdO,59}OOQS1G3d1G3dOOOO<<MX<<MXOOQS,5<{,5<{OOQS-E:_-E:_O$6XQtO'#FaO$6`QdO'#I]O$6nQdO'#I]O$6vQdO,5<XOOQS1G1h1G1hO$6{QdO1G1hO$7QQdO,5<zOOQS-E:^-E:^O$7lQdO,5=OO$8TQdO1G4`OOQS-E:b-E:bOOQS1G1k1G1kOOQS1G1o1G1oO$8eQdO,5>vO$)nQdO,5>vOOQS1G1p1G1pOOQS,5<[,5<[OOQU7+'P7+'PO$+zQdO1G/iO$)nQdO,5<YO$8sQdO,5>wO$8zQdO,5>wOOQS1G1s1G1sOOQS7+'S7+'SP$)nQdO'#GdO$9SQdO1G4bO$9^QdO1G4bO$9fQdO1G4bOOQS7+%T7+%TO$9tQdO1G1tO$:SQtO'#FaO$:ZQdO,5<}OOQS,5<},5<}O$:iQdO1G4cOOQS-E:a-E:aO$)nQdO,5<|O$:pQdO,5<|O$:uQdO7+)|OOQS-E:`-E:`O$;PQdO7+)|O$)nQdO,5<ZP$)nQdO'#GcO$;XQdO1G2hO$)nQdO1G2hP$;gQdO'#GbO$;nQdO<<MhO$;xQdO1G1uO$<WQdO7+(SO8vQdO'#C}O8vQdO,59bO8vQdO,59bO8vQdO,59bO$<fQtO,5=`O8vQdO1G.|O0rQdO1G/XO0rQdO7+$pP$<yQdO'#GOO'vQdO'#GtO$=WQdO,59bO$=]QdO,59bO$=dQdO,59mO$=iQdO1G/UO1sQdO'#DRO8vQdO,59j",
   stateData: "$>S~O%cOS%^OSSOS%]PQ~OPdOVaOfoOhYOopOs!POvqO!PrO!Q{O!T!SO!U!RO!XZO!][O!h`O!r`O!s`O!t`O!{tO!}uO#PvO#RwO#TxO#XyO#ZzO#^|O#_|O#a}O#c!OO#l!QO#o!TO#s!UO#u!VO#z!WO#}hO$P!XO%oRO%pRO%tSO%uWO&Z]O&[]O&]]O&^]O&_]O&`]O&a]O&b]O&c^O&d^O&e^O&f^O&g^O&h^O&i^O&j^O~O%]!YO~OV!aO_!aOa!bOh!iO!X!kO!f!mO%j![O%k!]O%l!^O%m!_O%n!_O%o!`O%p!`O%q!aO%r!aO%s!aO~Ok%xXl%xXm%xXn%xXo%xXp%xXs%xXz%xX{%xX!x%xX#g%xX%[%xX%_%xX%z%xXg%xX!T%xX!U%xX%{%xX!W%xX![%xX!Q%xX#[%xXt%xX!m%xX~P%SOfoOhYO!XZO!][O!h`O!r`O!s`O!t`O%oRO%pRO%tSO%uWO&Z]O&[]O&]]O&^]O&_]O&`]O&a]O&b]O&c^O&d^O&e^O&f^O&g^O&h^O&i^O&j^O~Oz%wX{%wX#g%wX%[%wX%_%wX%z%wX~Ok!pOl!qOm!oOn!oOo!rOp!sOs!tO!x%wX~P)pOV!zOg!|Oo0cOv0qO!PrO~P'vOV#OOo0cOv0qO!W#PO~P'vOV#SOa#TOo0cOv0qO![#UO~P'vOQ#XO%`#XO%a#ZO~OQ#^OR#[O%`#^O%a#`O~OV%iX_%iXa%iXh%iXk%iXl%iXm%iXn%iXo%iXp%iXs%iXz%iX!X%iX!f%iX%j%iX%k%iX%l%iX%m%iX%n%iX%o%iX%p%iX%q%iX%r%iX%s%iXg%iX!T%iX!U%iX~O&Z]O&[]O&]]O&^]O&_]O&`]O&a]O&b]O&c^O&d^O&e^O&f^O&g^O&h^O&i^O&j^O{%iX!x%iX#g%iX%[%iX%_%iX%z%iX%{%iX!W%iX![%iX!Q%iX#[%iXt%iX!m%iX~P,eOz#dO{%hX!x%hX#g%hX%[%hX%_%hX%z%hX~Oo0cOv0qO~P'vO#g#gO%[#iO%_#iO~O%uWO~O!T#nO#u!VO#z!WO#}hO~OopO~P'vOV#sOa#tO%uWO{wP~OV#xOo0cOv0qO!Q#yO~P'vO{#{O!x$QO%z#|O#g!yX%[!yX%_!yX~OV#xOo0cOv0qO#g#SX%[#SX%_#SX~P'vOo0cOv0qO#g#WX%[#WX%_#WX~P'vOh$WO%uWO~O!f$YO!r$YO%uWO~OV$eO~P'vO!U$gO#s$hO#u$iO~O{$jO~OV$qO~P'vOS$sO%[$rO%_$rO%c$tO~OV$}Oa$}Og%POo0cOv0qO~P'vOo0cOv0qO{%SO~P'vO&Y%UO~Oa!bOh!iO!X!kO!f!mOVba_bakbalbambanbaobapbasbazba{ba!xba#gba%[ba%_ba%jba%kba%lba%mba%nba%oba%pba%qba%rba%sba%zbagba!Tba!Uba%{ba!Wba![ba!Qba#[batba!mba~On%ZO~Oo%ZO~P'vOo0cO~P'vOk0eOl0fOm0dOn0dOo0mOp0nOs0rOg%wX!T%wX!U%wX%{%wX!W%wX![%wX!Q%wX#[%wX!m%wX~P)pO%{%]Og%vXz%vX!T%vX!U%vX!W%vX{%vX~Og%_Oz%`O!T%dO!U%cO~Og%_O~Oz%gO!T%dO!U%cO!W&SX~O!W%kO~Oz%lO{%nO!T%dO!U%cO![%}X~O![%rO~O![%sO~OQ#XO%`#XO%a%uO~OV%wOo0cOv0qO!PrO~P'vOQ#^OR#[O%`#^O%a%zO~OV!qa_!qaa!qah!qak!qal!qam!qan!qao!qap!qas!qaz!qa{!qa!X!qa!f!qa!x!qa#g!qa%[!qa%_!qa%j!qa%k!qa%l!qa%m!qa%n!qa%o!qa%p!qa%q!qa%r!qa%s!qa%z!qag!qa!T!qa!U!qa%{!qa!W!qa![!qa!Q!qa#[!qat!qa!m!qa~P#yOz%|O{%ha!x%ha#g%ha%[%ha%_%ha%z%ha~P%SOV&OOopOvqO{%ha!x%ha#g%ha%[%ha%_%ha%z%ha~P'vOz%|O{%ha!x%ha#g%ha%[%ha%_%ha%z%ha~OPdOVaOopOvqO!PrO!Q{O!{tO!}uO#PvO#RwO#TxO#XyO#ZzO#^|O#_|O#a}O#c!OO#g$zX%[$zX%_$zX~P'vO#g#gO%[&TO%_&TO~O!f&UOh&sX%[&sXz&sX#[&sX#g&sX%_&sX#Z&sXg&sX~Oh!iO%[&WO~Okealeameaneaoeapeaseazea{ea!xea#gea%[ea%_ea%zeagea!Tea!Uea%{ea!Wea![ea!Qea#[eatea!mea~P%SOsqazqa{qa#gqa%[qa%_qa%zqa~Ok!pOl!qOm!oOn!oOo!rOp!sO!xqa~PEcO%z&YOz%yX{%yX~O%uWOz%yX{%yX~Oz&]O{wX~O{&_O~Oz%lO#g%}X%[%}X%_%}Xg%}X{%}X![%}X!m%}X%z%}X~OV0lOo0cOv0qO!PrO~P'vO%z#|O#gUa%[Ua%_Ua~Oz&hO#g&PX%[&PX%_&PXn&PX~P%SOz&kO!Q&jO#g#Wa%[#Wa%_#Wa~Oz&lO#[&nO#g&rX%[&rX%_&rXg&rX~O!f$YO!r$YO#Z&qO%uWO~O#Z&qO~Oz&sO#g&tX%[&tX%_&tX~Oz&uO#g&pX%[&pX%_&pX{&pX~O!X&wO%z&xO~Oz&|On&wX~P%SOn'PO~OPdOVaOopOvqO!PrO!Q{O!{tO!}uO#PvO#RwO#TxO#XyO#ZzO#^|O#_|O#a}O#c!OO%['UO~P'vOt'YO#p'WO#q'XOP#naV#naf#nah#nao#nas#nav#na!P#na!Q#na!T#na!U#na!X#na!]#na!h#na!r#na!s#na!t#na!{#na!}#na#P#na#R#na#T#na#X#na#Z#na#^#na#_#na#a#na#c#na#l#na#o#na#s#na#u#na#z#na#}#na$P#na%X#na%o#na%p#na%t#na%u#na&Z#na&[#na&]#na&^#na&_#na&`#na&a#na&b#na&c#na&d#na&e#na&f#na&g#na&h#na&i#na&j#na%Z#na%_#na~Oz'ZO#[']O{&xX~Oh'_O!X&wO~Oh!iO{$jO!X&wO~O{'eO~P%SO%['hO%_'hO~OS'iO%['hO%_'hO~OV!aO_!aOa!bOh!iO!X!kO!f!mO%l!^O%m!_O%n!_O%o!`O%p!`O%q!aO%r!aO%s!aOkWilWimWinWioWipWisWizWi{Wi!xWi#gWi%[Wi%_Wi%jWi%zWigWi!TWi!UWi%{Wi!WWi![Wi!QWi#[WitWi!mWi~O%k!]O~P!#uO%kWi~P!#uOV!aO_!aOa!bOh!iO!X!kO!f!mO%o!`O%p!`O%q!aO%r!aO%s!aOkWilWimWinWioWipWisWizWi{Wi!xWi#gWi%[Wi%_Wi%jWi%kWi%lWi%zWigWi!TWi!UWi%{Wi!WWi![Wi!QWi#[WitWi!mWi~O%m!_O%n!_O~P!&pO%mWi%nWi~P!&pOa!bOh!iO!X!kO!f!mOkWilWimWinWioWipWisWizWi{Wi!xWi#gWi%[Wi%_Wi%jWi%kWi%lWi%mWi%nWi%oWi%pWi%zWigWi!TWi!UWi%{Wi!WWi![Wi!QWi#[WitWi!mWi~OV!aO_!aO%q!aO%r!aO%s!aO~P!)nOVWi_Wi%qWi%rWi%sWi~P!)nO!T%dO!U%cOg&VXz&VX~O%z'kO%{'kO~P,eOz'mOg&UX~Og'oO~Oz'pO{'rO!W&XX~Oo0cOv0qOz'pO{'sO!W&XX~P'vO!W'uO~Om!oOn!oOo!rOp!sOkjisjizji{ji!xji#gji%[ji%_ji%zji~Ol!qO~P!.aOlji~P!.aOk0eOl0fOm0dOn0dOo0mOp0nO~Ot'wO~P!/jOV'|Og'}Oo0cOv0qO~P'vOg'}Oz(OO~Og(QO~O!U(SO~Og(TOz(OO!T%dO!U%cO~P%SOk0eOl0fOm0dOn0dOo0mOp0nOgqa!Tqa!Uqa%{qa!Wqa![qa!Qqa#[qatqa!mqa~PEcOV'|Oo0cOv0qO!W&Sa~P'vOz(WO!W&Sa~O!W(XO~Oz(WO!T%dO!U%cO!W&Sa~P%SOV(]Oo0cOv0qO![%}a#g%}a%[%}a%_%}ag%}a{%}a!m%}a%z%}a~P'vOz(^O![%}a#g%}a%[%}a%_%}ag%}a{%}a!m%}a%z%}a~O![(aO~Oz(^O!T%dO!U%cO![%}a~P%SOz(dO!T%dO!U%cO![&Ta~P%SOz(gO{&lX![&lX!m&lX%z&lX~O{(kO![(mO!m(nO%z(jO~OV&OOopOvqO{%hi!x%hi#g%hi%[%hi%_%hi%z%hi~P'vOz(pO{%hi!x%hi#g%hi%[%hi%_%hi%z%hi~O!f&UOh&sa%[&saz&sa#[&sa#g&sa%_&sa#Z&sag&sa~O%[(uO~OV#sOa#tO%uWO~Oz&]O{wa~OopOvqO~P'vOz(^O#g%}a%[%}a%_%}ag%}a{%}a![%}a!m%}a%z%}a~P%SOz(zO#g%hX%[%hX%_%hX%z%hX~O%z#|O#gUi%[Ui%_Ui~O#g&Pa%[&Pa%_&Pan&Pa~P'vOz(}O#g&Pa%[&Pa%_&Pan&Pa~O%uWO#g&ra%[&ra%_&rag&ra~Oz)SO#g&ra%[&ra%_&rag&ra~Og)VO~OV)WOh$WO%uWO~O#Z)XO~O%uWO#g&ta%[&ta%_&ta~Oz)ZO#g&ta%[&ta%_&ta~Oo0cOv0qO#g&pa%[&pa%_&pa{&pa~P'vOz)^O#g&pa%[&pa%_&pa{&pa~OV)`Oa)`O%uWO~O%z)eO~Ot)hO#j)gOP#hiV#hif#hih#hio#his#hiv#hi!P#hi!Q#hi!T#hi!U#hi!X#hi!]#hi!h#hi!r#hi!s#hi!t#hi!{#hi!}#hi#P#hi#R#hi#T#hi#X#hi#Z#hi#^#hi#_#hi#a#hi#c#hi#l#hi#o#hi#s#hi#u#hi#z#hi#}#hi$P#hi%X#hi%o#hi%p#hi%t#hi%u#hi&Z#hi&[#hi&]#hi&^#hi&_#hi&`#hi&a#hi&b#hi&c#hi&d#hi&e#hi&f#hi&g#hi&h#hi&i#hi&j#hi%Z#hi%_#hi~Ot)iOP#kiV#kif#kih#kio#kis#kiv#ki!P#ki!Q#ki!T#ki!U#ki!X#ki!]#ki!h#ki!r#ki!s#ki!t#ki!{#ki!}#ki#P#ki#R#ki#T#ki#X#ki#Z#ki#^#ki#_#ki#a#ki#c#ki#l#ki#o#ki#s#ki#u#ki#z#ki#}#ki$P#ki%X#ki%o#ki%p#ki%t#ki%u#ki&Z#ki&[#ki&]#ki&^#ki&_#ki&`#ki&a#ki&b#ki&c#ki&d#ki&e#ki&f#ki&g#ki&h#ki&i#ki&j#ki%Z#ki%_#ki~OV)kOn&wa~P'vOz)lOn&wa~Oz)lOn&wa~P%SOn)pO~O%Y)tO~Ot)wO#p'WO#q)vOP#niV#nif#nih#nio#nis#niv#ni!P#ni!Q#ni!T#ni!U#ni!X#ni!]#ni!h#ni!r#ni!s#ni!t#ni!{#ni!}#ni#P#ni#R#ni#T#ni#X#ni#Z#ni#^#ni#_#ni#a#ni#c#ni#l#ni#o#ni#s#ni#u#ni#z#ni#}#ni$P#ni%X#ni%o#ni%p#ni%t#ni%u#ni&Z#ni&[#ni&]#ni&^#ni&_#ni&`#ni&a#ni&b#ni&c#ni&d#ni&e#ni&f#ni&g#ni&h#ni&i#ni&j#ni%Z#ni%_#ni~OV)zOo0cOv0qO{$jO~P'vOo0cOv0qO{&xa~P'vOz*OO{&xa~OV*SOa*TOg*WO%q*UO%uWO~O{$jO&{*YO~Oh'_O~Oh!iO{$jO~O%[*_O~O%[*aO%_*aO~OV$}Oa$}Oo0cOv0qOg&Ua~P'vOz*dOg&Ua~Oo0cOv0qO{*gO!W&Xa~P'vOz*hO!W&Xa~Oo0cOv0qOz*hO{*kO!W&Xa~P'vOo0cOv0qOz*hO!W&Xa~P'vOz*hO{*kO!W&Xa~Om0dOn0dOo0mOp0nOgjikjisjizji!Tji!Uji%{ji!Wji{ji![ji#gji%[ji%_ji!Qji#[jitji!mji%zji~Ol0fO~P!NkOlji~P!NkOV'|Og*pOo0cOv0qO~P'vOn*rO~Og*pOz*tO~Og*uO~OV'|Oo0cOv0qO!W&Si~P'vOz*vO!W&Si~O!W*wO~OV(]Oo0cOv0qO![%}i#g%}i%[%}i%_%}ig%}i{%}i!m%}i%z%}i~P'vOz*zO!T%dO!U%cO![&Ti~Oz*}O![%}i#g%}i%[%}i%_%}ig%}i{%}i!m%}i%z%}i~O![+OO~Oa+QOo0cOv0qO![&Ti~P'vOz*zO![&Ti~O![+SO~OV+UOo0cOv0qO{&la![&la!m&la%z&la~P'vOz+VO{&la![&la!m&la%z&la~O!]+YO&n+[O![!nX~O![+^O~O{(kO![+_O~O{(kO![+_O!m+`O~OV&OOopOvqO{%hq!x%hq#g%hq%[%hq%_%hq%z%hq~P'vOz$ri{$ri!x$ri#g$ri%[$ri%_$ri%z$ri~P%SOV&OOopOvqO~P'vOV&OOo0cOv0qO#g%ha%[%ha%_%ha%z%ha~P'vOz+aO#g%ha%[%ha%_%ha%z%ha~Oz$ia#g$ia%[$ia%_$ian$ia~P%SO#g&Pi%[&Pi%_&Pin&Pi~P'vOz+dO#g#Wq%[#Wq%_#Wq~O#[+eOz$va#g$va%[$va%_$vag$va~O%uWO#g&ri%[&ri%_&rig&ri~Oz+gO#g&ri%[&ri%_&rig&ri~OV+iOh$WO%uWO~O%uWO#g&ti%[&ti%_&ti~Oo0cOv0qO#g&pi%[&pi%_&pi{&pi~P'vO{#{Oz#eX!W#eX~Oz+mO!W&uX~O!W+oO~Ot+rO#j)gOP#hqV#hqf#hqh#hqo#hqs#hqv#hq!P#hq!Q#hq!T#hq!U#hq!X#hq!]#hq!h#hq!r#hq!s#hq!t#hq!{#hq!}#hq#P#hq#R#hq#T#hq#X#hq#Z#hq#^#hq#_#hq#a#hq#c#hq#l#hq#o#hq#s#hq#u#hq#z#hq#}#hq$P#hq%X#hq%o#hq%p#hq%t#hq%u#hq&Z#hq&[#hq&]#hq&^#hq&_#hq&`#hq&a#hq&b#hq&c#hq&d#hq&e#hq&f#hq&g#hq&h#hq&i#hq&j#hq%Z#hq%_#hq~On$|az$|a~P%SOV)kOn&wi~P'vOz+yOn&wi~Oz,TO{$jO#[,TO~O#q,VOP#nqV#nqf#nqh#nqo#nqs#nqv#nq!P#nq!Q#nq!T#nq!U#nq!X#nq!]#nq!h#nq!r#nq!s#nq!t#nq!{#nq!}#nq#P#nq#R#nq#T#nq#X#nq#Z#nq#^#nq#_#nq#a#nq#c#nq#l#nq#o#nq#s#nq#u#nq#z#nq#}#nq$P#nq%X#nq%o#nq%p#nq%t#nq%u#nq&Z#nq&[#nq&]#nq&^#nq&_#nq&`#nq&a#nq&b#nq&c#nq&d#nq&e#nq&f#nq&g#nq&h#nq&i#nq&j#nq%Z#nq%_#nq~O#[,WOz%Oa{%Oa~Oo0cOv0qO{&xi~P'vOz,YO{&xi~O{#{O%z,[Og&zXz&zX~O%uWOg&zXz&zX~Oz,`Og&yX~Og,bO~O%Y,eO~O!T%dO!U%cOg&Viz&Vi~OV$}Oa$}Oo0cOv0qOg&Ui~P'vO{,hOz$la!W$la~Oo0cOv0qO{,iOz$la!W$la~P'vOo0cOv0qO{*gO!W&Xi~P'vOz,lO!W&Xi~Oo0cOv0qOz,lO!W&Xi~P'vOz,lO{,oO!W&Xi~Og$hiz$hi!W$hi~P%SOV'|Oo0cOv0qO~P'vOn,qO~OV'|Og,rOo0cOv0qO~P'vOV'|Oo0cOv0qO!W&Sq~P'vOz$gi![$gi#g$gi%[$gi%_$gig$gi{$gi!m$gi%z$gi~P%SOV(]Oo0cOv0qO~P'vOa+QOo0cOv0qO![&Tq~P'vOz,sO![&Tq~O![,tO~OV(]Oo0cOv0qO![%}q#g%}q%[%}q%_%}qg%}q{%}q!m%}q%z%}q~P'vO{,uO~OV+UOo0cOv0qO{&li![&li!m&li%z&li~P'vOz,zO{&li![&li!m&li%z&li~O!]+YO&n+[O![!na~O{(kO![,}O~OV&OOo0cOv0qO#g%hi%[%hi%_%hi%z%hi~P'vOz-OO#g%hi%[%hi%_%hi%z%hi~O%uWO#g&rq%[&rq%_&rqg&rq~Oz-RO#g&rq%[&rq%_&rqg&rq~OV)`Oa)`O%uWO!W&ua~Oz-TO!W&ua~On$|iz$|i~P%SOV)kO~P'vOV)kOn&wq~P'vOt-XOP#myV#myf#myh#myo#mys#myv#my!P#my!Q#my!T#my!U#my!X#my!]#my!h#my!r#my!s#my!t#my!{#my!}#my#P#my#R#my#T#my#X#my#Z#my#^#my#_#my#a#my#c#my#l#my#o#my#s#my#u#my#z#my#}#my$P#my%X#my%o#my%p#my%t#my%u#my&Z#my&[#my&]#my&^#my&_#my&`#my&a#my&b#my&c#my&d#my&e#my&f#my&g#my&h#my&i#my&j#my%Z#my%_#my~O%Z-]O%_-]O~P`O#q-^OP#nyV#nyf#nyh#nyo#nys#nyv#ny!P#ny!Q#ny!T#ny!U#ny!X#ny!]#ny!h#ny!r#ny!s#ny!t#ny!{#ny!}#ny#P#ny#R#ny#T#ny#X#ny#Z#ny#^#ny#_#ny#a#ny#c#ny#l#ny#o#ny#s#ny#u#ny#z#ny#}#ny$P#ny%X#ny%o#ny%p#ny%t#ny%u#ny&Z#ny&[#ny&]#ny&^#ny&_#ny&`#ny&a#ny&b#ny&c#ny&d#ny&e#ny&f#ny&g#ny&h#ny&i#ny&j#ny%Z#ny%_#ny~Oz-aO{$jO#[-aO~Oo0cOv0qO{&xq~P'vOz-dO{&xq~O%z,[Og&zaz&za~O{#{Og&zaz&za~OV*SOa*TO%q*UO%uWOg&ya~Oz-hOg&ya~O$S-lO~OV$}Oa$}Oo0cOv0qO~P'vOo0cOv0qO{-mOz$li!W$li~P'vOo0cOv0qOz$li!W$li~P'vO{-mOz$li!W$li~Oo0cOv0qO{*gO~P'vOo0cOv0qO{*gO!W&Xq~P'vOz-pO!W&Xq~Oo0cOv0qOz-pO!W&Xq~P'vOs-sO!T%dO!U%cOg&Oq!W&Oq![&Oqz&Oq~P!/jOa+QOo0cOv0qO![&Ty~P'vOz$ji![$ji~P%SOa+QOo0cOv0qO~P'vOV+UOo0cOv0qO~P'vOV+UOo0cOv0qO{&lq![&lq!m&lq%z&lq~P'vO{(kO![-xO!m-yO%z-wO~OV&OOo0cOv0qO#g%hq%[%hq%_%hq%z%hq~P'vO%uWO#g&ry%[&ry%_&ryg&ry~OV)`Oa)`O%uWO!W&ui~Ot-}OP#m!RV#m!Rf#m!Rh#m!Ro#m!Rs#m!Rv#m!R!P#m!R!Q#m!R!T#m!R!U#m!R!X#m!R!]#m!R!h#m!R!r#m!R!s#m!R!t#m!R!{#m!R!}#m!R#P#m!R#R#m!R#T#m!R#X#m!R#Z#m!R#^#m!R#_#m!R#a#m!R#c#m!R#l#m!R#o#m!R#s#m!R#u#m!R#z#m!R#}#m!R$P#m!R%X#m!R%o#m!R%p#m!R%t#m!R%u#m!R&Z#m!R&[#m!R&]#m!R&^#m!R&_#m!R&`#m!R&a#m!R&b#m!R&c#m!R&d#m!R&e#m!R&f#m!R&g#m!R&h#m!R&i#m!R&j#m!R%Z#m!R%_#m!R~Oo0cOv0qO{&xy~P'vOV*SOa*TO%q*UO%uWOg&yi~O$S-lO%Z.VO%_.VO~OV.aOh._O!X.^O!].`O!h.YO!s.[O!t.[O%p.XO%uWO&Z]O&[]O&]]O&^]O&_]O&`]O&a]O&b]O~Oo0cOv0qOz$lq!W$lq~P'vO{.fOz$lq!W$lq~Oo0cOv0qO{*gO!W&Xy~P'vOz.gO!W&Xy~Oo0cOv.kO~P'vOs-sO!T%dO!U%cOg&Oy!W&Oy![&Oyz&Oy~P!/jO{(kO![.nO~O{(kO![.nO!m.oO~OV*SOa*TO%q*UO%uWO~Oh.tO!f.rOz$TX#[$TX%j$TXg$TX~Os$TX{$TX!W$TX![$TX~P$-bO%o.vO%p.vOs$UXz$UX{$UX#[$UX%j$UX!W$UXg$UX![$UX~O!h.xO~Oz.|O#[/OO%j.yOs&|X{&|X!W&|Xg&|X~Oa/RO~P$)zOh.tOs&}Xz&}X{&}X#[&}X%j&}X!W&}Xg&}X![&}X~Os/VO{$jO~Oo0cOv0qOz$ly!W$ly~P'vOo0cOv0qO{*gO!W&X!R~P'vOz/ZO!W&X!R~Og&RXs&RX!T&RX!U&RX!W&RX![&RXz&RX~P!/jOs-sO!T%dO!U%cOg&Qa!W&Qa![&Qaz&Qa~O{(kO![/^O~O!f.rOh$[as$[az$[a{$[a#[$[a%j$[a!W$[ag$[a![$[a~O!h/eO~O%o.vO%p.vOs$Uaz$Ua{$Ua#[$Ua%j$Ua!W$Uag$Ua![$Ua~O%j.yOs$Yaz$Ya{$Ya#[$Ya!W$Yag$Ya![$Ya~Os&|a{&|a!W&|ag&|a~P$)nOz/jOs&|a{&|a!W&|ag&|a~O!W/mO~Og/mO~O{/oO~O![/pO~Oo0cOv0qO{*gO!W&X!Z~P'vO{/sO~O%z/tO~P$-bOz/uO#[/OO%j.yOg'PX~Oz/uOg'PX~Og/wO~O!h/xO~O#[/OOs%Saz%Sa{%Sa%j%Sa!W%Sag%Sa![%Sa~O#[/OO%j.yOs%Waz%Wa{%Wa!W%Wag%Wa~Os&|i{&|i!W&|ig&|i~P$)nOz/zO#[/OO%j.yO!['Oa~Og'Pa~P$)nOz0SOg'Pa~Oa0UO!['Oi~P$)zOz0WO!['Oi~Oz0WO#[/OO%j.yO!['Oi~O#[/OO%j.yOg$biz$bi~O%z0ZO~P$-bO#[/OO%j.yOg%Vaz%Va~Og'Pi~P$)nO{0^O~Oa0UO!['Oq~P$)zOz0`O!['Oq~O#[/OO%j.yOz%Ui![%Ui~Oa0UO~P$)zOa0UO!['Oy~P$)zO#[/OO%j.yOg$ciz$ci~O#[/OO%j.yOz%Uq![%Uq~Oz+aO#g%ha%[%ha%_%ha%z%ha~P%SOV&OOo0cOv0qO~P'vOn0hO~Oo0hO~P'vO{0iO~Ot0jO~P!/jO&]&Z&j&h&i&g&f&d&e&c&b&`&a&_&^&[%u~",
@@ -3765,7 +3766,7 @@ function indentBody(context, node) {
 }
 var pythonLanguage = /* @__PURE__ */ LRLanguage.define({
   name: "python",
-  parser: /* @__PURE__ */ parser.configure({
+  parser: /* @__PURE__ */ parser2.configure({
     props: [
       /* @__PURE__ */ indentNodeProp.add({
         Body: (context) => {
@@ -3849,7 +3850,7 @@ var jsonHighlighting = styleTags({
   "[ ]": tags.squareBracket,
   "{ }": tags.brace
 });
-var parser2 = LRParser.deserialize({
+var parser3 = LRParser.deserialize({
   version: 14,
   states: "$bOVQPOOOOQO'#Cb'#CbOnQPO'#CeOvQPO'#ClOOQO'#Cr'#CrQOQPOOOOQO'#Cg'#CgO}QPO'#CfO!SQPO'#CtOOQO,59P,59PO![QPO,59PO!aQPO'#CuOOQO,59W,59WO!iQPO,59WOVQPO,59QOqQPO'#CmO!nQPO,59`OOQO1G.k1G.kOVQPO'#CnO!vQPO,59aOOQO1G.r1G.rOOQO1G.l1G.lOOQO,59X,59XOOQO-E6k-E6kOOQO,59Y,59YOOQO-E6l-E6l",
   stateData: "#O~OeOS~OQSORSOSSOTSOWQO_ROgPO~OVXOgUO~O^[O~PVO[^O~O]_OVhX~OVaO~O]bO^iX~O^dO~O]_OVha~O]bO^ia~O",
@@ -3873,7 +3874,7 @@ var parser2 = LRParser.deserialize({
 // node_modules/@codemirror/lang-json/dist/index.js
 var jsonLanguage = /* @__PURE__ */ LRLanguage.define({
   name: "json",
-  parser: /* @__PURE__ */ parser2.configure({
+  parser: /* @__PURE__ */ parser3.configure({
     props: [
       /* @__PURE__ */ indentNodeProp.add({
         Object: /* @__PURE__ */ continuedIndent({ except: /^\s*\}/ }),
@@ -4789,7 +4790,7 @@ var bpGutter = gutter({
 });
 var langComp = new Compartment();
 var LAZY_LANG_LOADERS = {
-  markdown: () => import("./chunks/markdown-FHAB7ZHT.js"),
+  markdown: () => import("./chunks/markdown-CDNVGQ22.js"),
   sql: () => import("./chunks/sql-ZZHF4HQP.js"),
   rust: () => import("./chunks/rust-JGJNA4HI.js"),
   go: () => import("./chunks/go-YUTZEJXO.js")
@@ -5779,9 +5780,9 @@ function depScanProject(files, snapshot) {
   };
   const groups = /* @__PURE__ */ new Map();
   for (const f of files || []) {
-    const parser3 = DEP_PARSERS[f.file];
-    if (!parser3) continue;
-    const parsed = parser3(String(
+    const parser4 = DEP_PARSERS[f.file];
+    if (!parser4) continue;
+    const parsed = parser4(String(
       f.text == null ? "" : f.text
     ));
     const man = {
@@ -13159,9 +13160,670 @@ window.__ghostShortcuts = {
   shortcutPollOnce,
   getRecents: () => wsRecents.slice()
 };
+var AST_MAX_MATCHES = 200;
+var AST_PROJECT_MAX_FILES = 300;
+var AST_FILE_MAX_BYTES = 512 * 1024;
+var AST_DROP_TOKENS = {
+  ";": 1,
+  ",": 1,
+  "(": 1,
+  ")": 1,
+  "{": 1,
+  "}": 1,
+  "[": 1,
+  "]": 1
+};
+var AST_DROP_NODES = {
+  LineComment: 1,
+  BlockComment: 1,
+  Comment: 1
+};
+var AST_WRAPPERS = { Script: 1, ExpressionStatement: 1 };
+var AST_EXT_LANG = {
+  js: "js",
+  mjs: "js",
+  cjs: "js",
+  jsx: "js",
+  ts: "js",
+  tsx: "js",
+  py: "python",
+  pyw: "python"
+};
+var AST_DIALECTS = {
+  js: "jsx",
+  mjs: "jsx",
+  cjs: "jsx",
+  jsx: "jsx",
+  ts: "ts",
+  tsx: "ts"
+};
+var AST_LANG_LABEL = {
+  js: "JavaScript",
+  python: "Python"
+};
+var AST_KNOWN_UNSUPPORTED = {
+  rs: "Rust",
+  go: "Go",
+  md: "Markdown",
+  sql: "SQL",
+  html: "HTML",
+  htm: "HTML",
+  css: "CSS",
+  json: "JSON",
+  java: "Java",
+  c: "C",
+  cpp: "C++",
+  cc: "C++",
+  h: "C/C++",
+  sh: "Shell",
+  rb: "Ruby",
+  php: "PHP",
+  swift: "Swift",
+  kt: "Kotlin",
+  txt: "plain text"
+};
+var AST_SKIP_DIRS = {
+  ".git": 1,
+  "node_modules": 1,
+  ".ghostide": 1,
+  ".ghostide-history": 1,
+  "__pycache__": 1,
+  ".venv": 1,
+  "venv": 1,
+  "dist": 1,
+  "build": 1
+};
+function astExtOf(path) {
+  const m = /\.([A-Za-z0-9]+)$/.exec(
+    String(path || "").split("/").pop() || ""
+  );
+  return m ? m[1].toLowerCase() : "";
+}
+function astLangForPath(path) {
+  const ext = astExtOf(path);
+  const lang = AST_EXT_LANG[ext];
+  if (lang) return {
+    ok: true,
+    lang,
+    dialect: AST_DIALECTS[ext] || null,
+    label: AST_LANG_LABEL[lang],
+    ext
+  };
+  const label = AST_KNOWN_UNSUPPORTED[ext] || (ext ? ext.toUpperCase() : "this file");
+  return {
+    ok: false,
+    lang: null,
+    dialect: null,
+    label,
+    ext,
+    reason: "structural search not available for " + label + " yet"
+  };
+}
+function astProjectEligible(path) {
+  const parts = String(path || "").split("/");
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.startsWith(".")) return false;
+    if (AST_SKIP_DIRS[p]) return false;
+  }
+  return true;
+}
+function astPreparePattern(lang, pattern) {
+  const raw = String(pattern || "");
+  if (lang !== "python") return { text: raw, error: null };
+  const text = raw.replace(
+    /\$\$\$([A-Za-z_][A-Za-z0-9_]*)?/g,
+    (m, n) => "__ghostMetaSeq" + (n ? "_" + n : "")
+  ).replace(
+    /\$([A-Za-z_][A-Za-z0-9_]*)/g,
+    (m, n) => "__ghostMeta_" + n
+  );
+  if (text.indexOf("$") >= 0)
+    return { text, error: "pattern has a $ that is not a $NAME or $$$ metavariable" };
+  return { text, error: null };
+}
+function astMetaText(txt, lang) {
+  let s = String(txt || "").trim();
+  if (s.endsWith(";")) s = s.slice(0, -1).trim();
+  let m = null;
+  if (lang === "python") {
+    if (m = /^__ghostMetaSeq(?:_([A-Za-z_][A-Za-z0-9_]*))?$/.exec(s))
+      return { kind: "seq", name: m[1] || "" };
+    if (m = /^__ghostMeta_([A-Za-z_][A-Za-z0-9_]*)$/.exec(s))
+      return { kind: "single", name: m[1] };
+    return null;
+  }
+  if (m = /^\$\$\$([A-Za-z_][A-Za-z0-9_]*)?$/.exec(s))
+    return { kind: "seq", name: m[1] || "" };
+  if (m = /^\$([A-Za-z_][A-Za-z0-9_]*)$/.exec(s))
+    return { kind: "single", name: m[1] };
+  return null;
+}
+function astMetaOf(node, lang) {
+  const direct = astMetaText(node.text, lang);
+  if (!direct) return null;
+  if (!node.kids.length) return direct;
+  if (node.kids.length === 1) {
+    const inner = astMetaText(node.kids[0].text, lang);
+    if (inner && inner.kind === direct.kind && inner.name === direct.name) return direct;
+  }
+  return null;
+}
+function astConvert(tree, text) {
+  const cur = tree.cursor();
+  function build(depth) {
+    const node = {
+      name: cur.name,
+      from: cur.from,
+      to: cur.to,
+      text: text.slice(cur.from, cur.to),
+      kids: []
+    };
+    if (depth > 600) return node;
+    if (cur.firstChild()) {
+      do {
+        if (AST_DROP_TOKENS[cur.name] || AST_DROP_NODES[cur.name]) continue;
+        node.kids.push(build(depth + 1));
+      } while (cur.nextSibling());
+      cur.parent();
+    }
+    return node;
+  }
+  return build(0);
+}
+function astFindError(node) {
+  if (node.name === "\u26A0") return node;
+  for (const k of node.kids) {
+    const e = astFindError(k);
+    if (e) return e;
+  }
+  return null;
+}
+function astBind(binds, name, kind, text) {
+  if (!name) return binds;
+  const prev = binds[name];
+  if (prev)
+    return prev.kind === kind && prev.text === text ? binds : null;
+  const next = Object.assign({}, binds);
+  next[name] = { kind, text };
+  return next;
+}
+function astMatchKids(pk, tk, lang, binds, exact) {
+  if (!pk.length)
+    return !exact || !tk.length ? { consumed: 0, binds } : null;
+  const head = pk[0], rest = pk.slice(1);
+  const meta = astMetaOf(head, lang);
+  if (meta && meta.kind === "seq") {
+    for (let take = 0; take <= tk.length; take++) {
+      const joined = tk.slice(0, take).map((n) => n.text).join(" ");
+      const b2 = astBind(binds, meta.name, "seq", joined);
+      if (!b2) continue;
+      const r2 = astMatchKids(
+        rest,
+        tk.slice(take),
+        lang,
+        b2,
+        exact
+      );
+      if (r2) return {
+        consumed: take + r2.consumed,
+        binds: r2.binds
+      };
+    }
+    return null;
+  }
+  if (!tk.length) return null;
+  const b1 = astMatchNode(head, tk[0], lang, binds);
+  if (!b1) return null;
+  const r = astMatchKids(
+    rest,
+    tk.slice(1),
+    lang,
+    b1,
+    exact
+  );
+  if (!r) return null;
+  return { consumed: 1 + r.consumed, binds: r.binds };
+}
+function astMatchNode(p, t, lang, binds) {
+  const meta = astMetaOf(p, lang);
+  if (meta) {
+    if (meta.kind === "seq") return null;
+    return astBind(binds, meta.name, "single", t.text);
+  }
+  if (p.name !== t.name) return null;
+  if (!p.kids.length)
+    return p.text === t.text ? binds : null;
+  const r = astMatchKids(
+    p.kids,
+    t.kids,
+    lang,
+    binds,
+    true
+  );
+  return r ? r.binds : null;
+}
+function astParserFor(parsers, lang, dialect) {
+  if (!parsers) return null;
+  return parsers[lang + ":" + (dialect || "")] || parsers[lang] || null;
+}
+function astCompile(lang, dialect, pattern, parsers) {
+  const label = AST_LANG_LABEL[lang] || lang;
+  const parser4 = astParserFor(parsers, lang, dialect);
+  if (!parser4) return {
+    ok: false,
+    error: "structural search not available for " + label + " yet"
+  };
+  const prep = astPreparePattern(lang, pattern);
+  if (prep.error) return { ok: false, error: prep.error };
+  if (!prep.text.trim())
+    return { ok: false, error: "pattern is empty" };
+  let tree = null;
+  try {
+    tree = parser4.parse(prep.text);
+  } catch (e) {
+    return { ok: false, error: "pattern doesn't parse as " + label + ": " + String(e && e.message || e) };
+  }
+  const root = astConvert(tree, prep.text);
+  const err = astFindError(root);
+  if (err) return {
+    ok: false,
+    error: "pattern doesn't parse as " + label + ": unexpected " + (err.text ? JSON.stringify(err.text.slice(0, 24)) : "end of pattern") + " at column " + (err.from + 1)
+  };
+  const kids = root.kids;
+  if (!kids.length)
+    return { ok: false, error: "pattern is empty" };
+  if (kids.length === 1) {
+    let core = kids[0];
+    while (AST_WRAPPERS[core.name] && core.kids.length === 1)
+      core = core.kids[0];
+    const meta = astMetaOf(core, lang);
+    if (meta && meta.kind === "seq")
+      return { ok: false, error: "pattern is only a wildcard - add code around $$$ so there is something to find" };
+    return {
+      ok: true,
+      lang,
+      dialect,
+      kind: "node",
+      core,
+      label
+    };
+  }
+  return {
+    ok: true,
+    lang,
+    dialect,
+    kind: "seq",
+    nodes: kids,
+    label
+  };
+}
+function astLineStarts(text) {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++)
+    if (text[i] === "\n") starts.push(i + 1);
+  return starts;
+}
+function astLineCol(starts, pos) {
+  let lo = 0, hi = starts.length - 1;
+  while (lo < hi) {
+    const mid = lo + hi + 1 >> 1;
+    if (starts[mid] <= pos) lo = mid;
+    else hi = mid - 1;
+  }
+  return { line: lo + 1, col: pos - starts[lo] + 1 };
+}
+function astBindTexts(binds) {
+  const out = {};
+  for (const k of Object.keys(binds || {}))
+    out[k] = binds[k].text;
+  return out;
+}
+function astSearchText(compiled, text, parsers, cap) {
+  const parser4 = astParserFor(
+    parsers,
+    compiled.lang,
+    compiled.dialect
+  );
+  const root = astConvert(parser4.parse(text), text);
+  const starts = astLineStarts(text);
+  const limit = cap || AST_MAX_MATCHES;
+  const out = [];
+  function hit(from, to, binds) {
+    const lc = astLineCol(starts, from);
+    out.push({
+      from,
+      to,
+      line: lc.line,
+      col: lc.col,
+      text: text.slice(from, to),
+      binds: astBindTexts(binds)
+    });
+  }
+  function walk(node) {
+    if (out.length >= limit) return;
+    if (compiled.kind === "node") {
+      const b = astMatchNode(
+        compiled.core,
+        node,
+        compiled.lang,
+        {}
+      );
+      if (b) hit(node.from, node.to, b);
+    } else {
+      for (let off = 0; off <= node.kids.length; off++) {
+        const r = astMatchKids(
+          compiled.nodes,
+          node.kids.slice(off),
+          compiled.lang,
+          {},
+          false
+        );
+        if (r && r.consumed > 0) {
+          const first = node.kids[off];
+          const last = node.kids[off + r.consumed - 1];
+          hit(first.from, last.to, r.binds);
+          break;
+        }
+      }
+    }
+    for (const k of node.kids) {
+      if (out.length >= limit) return;
+      walk(k);
+    }
+  }
+  walk(root);
+  return out;
+}
+function astSearchFiles(pattern, files, parsers) {
+  const res = {
+    engine: "structural",
+    ok: true,
+    error: null,
+    matches: [],
+    searched: 0,
+    skipped: [],
+    truncated: false,
+    patternErrors: []
+  };
+  const groups = /* @__PURE__ */ new Map();
+  for (const f of files || []) {
+    if (res.matches.length >= AST_MAX_MATCHES) {
+      res.truncated = true;
+      break;
+    }
+    if (res.searched >= AST_PROJECT_MAX_FILES) {
+      res.skipped.push({
+        path: f.path,
+        reason: "project cap (" + AST_PROJECT_MAX_FILES + " files searched)"
+      });
+      continue;
+    }
+    const info = astLangForPath(f.path);
+    if (!info.ok) {
+      res.skipped.push({
+        path: f.path,
+        reason: info.reason
+      });
+      continue;
+    }
+    if (typeof f.text !== "string") {
+      res.skipped.push({
+        path: f.path,
+        reason: "could not be read"
+      });
+      continue;
+    }
+    if (f.text.length > AST_FILE_MAX_BYTES) {
+      res.skipped.push({
+        path: f.path,
+        reason: "over the " + AST_FILE_MAX_BYTES / 1024 + " KB structural-search file cap"
+      });
+      continue;
+    }
+    const key = info.lang + ":" + (info.dialect || "");
+    if (!groups.has(key))
+      groups.set(key, astCompile(
+        info.lang,
+        info.dialect,
+        pattern,
+        parsers
+      ));
+    const comp = groups.get(key);
+    if (!comp.ok) {
+      res.skipped.push({
+        path: f.path,
+        reason: comp.error
+      });
+      if (!res.patternErrors.some(
+        (e) => e.error === comp.error
+      ))
+        res.patternErrors.push({ label: comp.label || info.label, error: comp.error });
+      continue;
+    }
+    res.searched++;
+    const ms = astSearchText(
+      comp,
+      f.text,
+      parsers,
+      AST_MAX_MATCHES - res.matches.length
+    );
+    for (const m of ms)
+      res.matches.push({
+        path: f.path,
+        from: m.from,
+        to: m.to,
+        line: m.line,
+        col: m.col,
+        text: m.text,
+        binds: m.binds,
+        engine: "structural"
+      });
+    if (res.matches.length >= AST_MAX_MATCHES)
+      res.truncated = true;
+  }
+  if (!res.searched && res.patternErrors.length && !res.matches.length) {
+    res.ok = false;
+    res.error = res.patternErrors[0].error;
+  }
+  return res;
+}
+try {
+  window.__ghostAstSearch = {
+    AST_MAX_MATCHES,
+    AST_PROJECT_MAX_FILES,
+    AST_FILE_MAX_BYTES,
+    astLangForPath,
+    astProjectEligible,
+    astPreparePattern,
+    astMetaOf,
+    astCompile,
+    astSearchText,
+    astSearchFiles
+  };
+} catch (e) {
+}
+var AST_PARSERS = {
+  "js:jsx": parser.configure({ dialect: "jsx" }),
+  "js:ts": parser.configure({ dialect: "ts" }),
+  js: parser,
+  python: parser2
+};
+var astMatches = [];
+function astUpdateLangNote() {
+  const el = $("findAstLang");
+  if (!el) return;
+  if (!currentFile) {
+    el.textContent = "Structural search parses with the real Lezer grammars: JavaScript / TypeScript and Python. Open a file, or search the whole project.";
+    return;
+  }
+  const info = astLangForPath(currentFile);
+  el.textContent = info.ok ? "Structural: this file is " + info.label + " - the pattern is parsed as " + info.label + " and matched against the parse tree (comments and strings never match)." : "Structural search is not available for " + info.label + " yet - this file is skipped; project scope still searches JS/TS and Python files.";
+}
+async function astCollectFiles(scope) {
+  if (scope === "current") {
+    if (!currentFile) return { error: "No file is open." };
+    return { files: [{
+      path: currentFile,
+      text: view.state.doc.toString()
+    }] };
+  }
+  if (scope === "open") {
+    const files2 = [];
+    for (const [p, st] of tabStates)
+      files2.push({ path: p, text: st.doc.toString() });
+    if (currentFile && !tabStates.has(currentFile))
+      files2.push({
+        path: currentFile,
+        text: view.state.doc.toString()
+      });
+    if (splitFile && splitView && !files2.some((f) => f.path === splitFile))
+      files2.push({
+        path: splitFile,
+        text: splitView.state.doc.toString()
+      });
+    if (!files2.length)
+      return { error: "No files are open." };
+    return { files: files2 };
+  }
+  let listing = null;
+  try {
+    const r = await fetch("/api/files");
+    listing = await r.json();
+  } catch (e) {
+  }
+  if (!listing || listing.error)
+    return { error: "Could not list the project files." };
+  const eligible = (listing.files || []).filter((f) => f.type === "file").map((f) => f.path).filter(astProjectEligible);
+  const files = [];
+  for (const p of eligible.slice(0, AST_PROJECT_MAX_FILES)) {
+    try {
+      const fr = await fetch("/api/file?path=" + encodeURIComponent(p));
+      const fd = await fr.json();
+      files.push({
+        path: p,
+        text: typeof fd.content === "string" ? fd.content : null
+      });
+    } catch (e) {
+      files.push({ path: p, text: null });
+    }
+  }
+  return { files, eligibleTotal: eligible.length };
+}
+async function astJumpToRange(path, from, to) {
+  await openFile(path);
+  try {
+    view.dispatch({
+      selection: { anchor: from, head: to },
+      scrollIntoView: true
+    });
+    view.focus();
+  } catch (e) {
+  }
+}
+$("findAst").onclick = async () => {
+  if (sshRefuse()) return;
+  const pattern = $("findAstPattern").value;
+  const box = $("findResults");
+  if (!pattern.trim()) {
+    box.textContent = "Type a code pattern first - $NAME matches any single node, $$$ matches any sequence.";
+    return;
+  }
+  box.textContent = "parsing and matching\u2026";
+  const got = await astCollectFiles($("findAstScope").value);
+  if (got.error) {
+    box.textContent = got.error;
+    return;
+  }
+  const res = astSearchFiles(pattern, got.files, AST_PARSERS);
+  astMatches = res.matches;
+  while (box.firstChild) box.removeChild(box.firstChild);
+  if (!res.ok) {
+    box.textContent = res.error;
+    return;
+  }
+  const head = document.createElement("div");
+  head.className = "dim";
+  let summary = "\u{1F9E9} Structural search (Lezer AST, JavaScript/TypeScript + Python): " + res.matches.length + " match" + (res.matches.length === 1 ? "" : "es") + " in " + new Set(res.matches.map((m) => m.path)).size + " file(s), " + res.searched + " file(s) searched";
+  if (got.eligibleTotal && got.eligibleTotal > got.files.length)
+    summary += "; project has " + got.eligibleTotal + " eligible files, over the " + AST_PROJECT_MAX_FILES + "-file cap";
+  const noParser = res.skipped.filter((s) => s.reason.indexOf("not available") >= 0).length;
+  const capped = res.skipped.filter((s) => s.reason.indexOf("cap") >= 0).length;
+  const otherSkip = res.skipped.length - noParser - capped;
+  if (noParser) summary += "; " + noParser + " file(s) skipped (no structural parser)";
+  if (capped) summary += "; " + capped + " file(s) skipped (cap)";
+  if (otherSkip) summary += "; " + otherSkip + " file(s) skipped";
+  head.textContent = summary;
+  box.appendChild(head);
+  for (const pe of res.patternErrors) {
+    const n = document.createElement("div");
+    n.className = "dim";
+    n.textContent = pe.error;
+    box.appendChild(n);
+  }
+  if (!res.matches.length) {
+    const n = document.createElement("div");
+    n.textContent = "No structural matches.";
+    box.appendChild(n);
+    return;
+  }
+  const byFile = /* @__PURE__ */ new Map();
+  for (const m of res.matches) {
+    if (!byFile.has(m.path)) byFile.set(m.path, []);
+    byFile.get(m.path).push(m);
+  }
+  for (const [path, ms] of byFile) {
+    const fh = document.createElement("div");
+    fh.className = "findRow";
+    fh.textContent = "\u{1F4C4} " + path + " (" + ms.length + ")";
+    fh.onclick = () => openFile(path);
+    box.appendChild(fh);
+    for (const m of ms) {
+      const row = document.createElement("div");
+      row.className = "findRow";
+      row.style.paddingLeft = "22px";
+      const flat = m.text.replace(/\s+/g, " ").slice(0, 160);
+      row.textContent = m.line + "  " + flat;
+      const bindNames = Object.keys(m.binds || {});
+      if (bindNames.length)
+        row.title = bindNames.map((k) => "$" + k + " = " + m.binds[k]).join("\n");
+      row.onclick = () => astJumpToRange(path, m.from, m.to);
+      box.appendChild(row);
+    }
+  }
+  if (res.truncated) {
+    const n = document.createElement("div");
+    n.className = "dim";
+    n.textContent = "(stopped at " + AST_MAX_MATCHES + " matches)";
+    box.appendChild(n);
+  }
+};
+$("findAstPattern").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") $("findAst").click();
+});
+try {
+  const savedAst = JSON.parse(
+    localStorage.getItem("ghostide.findAst") || "{}"
+  );
+  if (savedAst.p) $("findAstPattern").value = savedAst.p;
+  if (savedAst.s) $("findAstScope").value = savedAst.s;
+} catch (e) {
+}
+for (const astEl of [$("findAstPattern"), $("findAstScope")]) {
+  if (astEl) astEl.addEventListener("change", () => {
+    try {
+      localStorage.setItem("ghostide.findAst", JSON.stringify({
+        p: $("findAstPattern").value,
+        s: $("findAstScope").value
+      }));
+    } catch (e) {
+    }
+  });
+}
 $("findBtn").onclick = () => {
   if (sshRefuse()) return;
   $("findPanel").classList.toggle("hidden");
+  astUpdateLangNote();
 };
 $("findClose").onclick = () => $("findPanel").classList.add("hidden");
 try {
