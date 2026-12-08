@@ -25,8 +25,8 @@ and the agent's approval controls. Narrated by Ryan.
 | | |
 |---|---|
 | Package | `com.ghostide.app` |
-| Current release | **3.60.0** (versionCode 259, Dec 8, 2026) |
-| APK size | ~23.1 MB |
+| Current release | **3.21.0** (versionCode 220, Nov 18, 2026) |
+| APK size | ~20.5 MB |
 | Android | min SDK 24 · target SDK 36 · arm64 only |
 | Signing | one preserved keystore across every build, so each release installs as an in-place update (cert SHA-256 `8ea8684a…`) |
 | License | MIT |
@@ -42,18 +42,13 @@ and the agent's approval controls. Narrated by Ryan.
   offers the newer APK through your browser. Nothing installs
   itself, and every build installs over the last.
 
-New in 3.60.0, visual regression snapshots: capture a page
-at phone, tablet and desktop viewports from the live-reload
-preview, compare it pixel by pixel against a saved
-baseline, and accept new baselines only on an explicit tap;
-the desktop is review-and-manage only, as a browser cannot
-capture a live page to pixels. In 3.59.0 the app gained
-live-reload web preview with a QR link for LAN sharing; in
-3.58.0 a Git time machine that walks file history across
-renames, with blame and restore through the normal save
-path; and in 3.57.0 a visual merge-conflict editor that
-resolves conflicts one block at a time, with no override
-over malformed markers.
+New in 3.21.0, the Git phone pack: your GitHub token is
+stored in the Android Keystore, encrypted and never readable
+back, instead of in page storage; clone is shallow by
+default with a Full clone option; and merge conflicts
+resolve one card at a time. In 3.20.0 the app gained its
+update check, and in 3.19.0 a configurable symbol row and
+40px touch targets.
 
 The web IDE is the **same frontend bundle** as the desktop
 [`ghost-ide`](https://github.com/littlestjames82-sys/ghost-ide)

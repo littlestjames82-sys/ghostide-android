@@ -12185,6 +12185,831 @@ try {
   };
 } catch (e) {
 }
+var PWA_DEFAULT_THEME = "#171a21";
+var PWA_DEFAULT_BACKGROUND = "#ffffff";
+var PWA_MANIFEST_NAMES = [
+  "manifest.json",
+  "manifest.webmanifest"
+];
+var PWA_SW_NAMES = [
+  "service-worker.js",
+  "sw.js",
+  "serviceworker.js"
+];
+var PWA_ICON_DIR = "icons";
+var PWA_ICON_SIZES = [192, 512];
+var PWA_PRECACHE_MAX_FILE = 2097152;
+var PWA_PRECACHE_MAX_TOTAL = 26214400;
+var PWA_STATIC_EXTS = [
+  "html",
+  "htm",
+  "css",
+  "js",
+  "mjs",
+  "json",
+  "webmanifest",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "svg",
+  "webp",
+  "avif",
+  "ico",
+  "woff",
+  "woff2",
+  "ttf",
+  "otf",
+  "txt",
+  "xml"
+];
+var PWA_SKIP_DIRS = [
+  "node_modules",
+  ".git",
+  ".ghostide",
+  ".ghostide-history",
+  "ghostide-snapshots",
+  "backups",
+  "__pycache__"
+];
+var PWA_DISPLAY_OK = [
+  "standalone",
+  "fullscreen",
+  "minimal-ui"
+];
+function pwaDirOf(path) {
+  const p = String(path || "");
+  const i = p.lastIndexOf("/");
+  return i >= 0 ? p.slice(0, i + 1) : "";
+}
+function pwaResolvePath(dir, href) {
+  const h = String(href || "").split(/[?#]/)[0].trim();
+  if (!h) return "";
+  if (/^[a-z][a-z0-9+.-]*:/i.test(h)) return "";
+  const parts = h.charAt(0) === "/" ? [] : dir ? dir.split("/").filter(Boolean) : [];
+  for (const seg of h.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      parts.pop();
+      continue;
+    }
+    parts.push(seg);
+  }
+  return parts.join("/");
+}
+function pwaDecodeEntities(s) {
+  return String(s || "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&apos;/g, "'");
+}
+function pwaMetaContent(html2, name) {
+  const tags2 = String(html2 || "").match(
+    /<meta\b[^>]*>/gi
+  ) || [];
+  for (const t of tags2) {
+    const nm = /\bname\s*=\s*["']([^"']+)["']/i.exec(t);
+    if (!nm || nm[1].toLowerCase() !== name)
+      continue;
+    const c = /\bcontent\s*=\s*["']([^"']*)["']/i.exec(t);
+    if (c) return pwaDecodeEntities(c[1].trim());
+  }
+  return "";
+}
+function pwaExtractMeta(html2) {
+  const text = String(html2 || "");
+  const tm = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(text);
+  const title = tm ? pwaDecodeEntities(tm[1].replace(/\s+/g, " ").trim()) : "";
+  let manifestHref = "";
+  const links = text.match(/<link\b[^>]*>/gi) || [];
+  for (const t of links) {
+    const rel = /\brel\s*=\s*["']([^"']+)["']/i.exec(t);
+    if (!rel || rel[1].toLowerCase().split(/\s+/).indexOf("manifest") < 0)
+      continue;
+    const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(t);
+    if (href) manifestHref = href[1].trim();
+  }
+  const themeColor = pwaMetaContent(
+    text,
+    "theme-color"
+  );
+  const swm = /serviceWorker\s*\.\s*register\(\s*['"]([^'"]+)['"]/.exec(text);
+  return {
+    title,
+    description: pwaMetaContent(text, "description"),
+    themeColor,
+    manifestHref,
+    hasManifestLink: !!manifestHref,
+    hasThemeMeta: !!themeColor,
+    swPath: swm ? swm[1] : "",
+    hasSwRegister: !!swm
+  };
+}
+function pwaSwRegistrationIn(text) {
+  const m = /serviceWorker\s*\.\s*register\(\s*['"]([^'"]+)['"]/.exec(String(text || ""));
+  return m ? m[1] : "";
+}
+function pwaSwHasFetch(text) {
+  const t = String(text || "");
+  return /addEventListener\(\s*['"]fetch['"]/.test(t) || /\.onfetch\s*=/.test(t);
+}
+function pwaManifestParse(text) {
+  try {
+    const m = JSON.parse(String(text || ""));
+    if (m && typeof m === "object" && !Array.isArray(m))
+      return { ok: true, manifest: m, error: "" };
+    return {
+      ok: false,
+      manifest: null,
+      error: "the manifest is not a JSON object"
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      manifest: null,
+      error: String(e && e.message || e)
+    };
+  }
+}
+function pwaIconSizes(icon) {
+  const out = { list: [], any: false };
+  const raw = String(icon && icon.sizes || "");
+  for (const part of raw.split(/\s+/)) {
+    if (!part) continue;
+    if (part.toLowerCase() === "any") {
+      out.any = true;
+      continue;
+    }
+    const m = /^(\d+)x(\d+)$/i.exec(part);
+    if (m) out.list.push(
+      { w: +m[1], h: +m[2] }
+    );
+  }
+  return out;
+}
+function pwaIconCoverage(icons) {
+  const cov = {
+    count: 0,
+    largest: 0,
+    has192: false,
+    has512: false,
+    hasMaskable: false,
+    scalable: false
+  };
+  for (const ic of icons || []) {
+    if (!ic || !ic.src) continue;
+    cov.count++;
+    const purpose = String(ic.purpose || "any").toLowerCase();
+    const sizes = pwaIconSizes(ic);
+    if (sizes.any) {
+      cov.scalable = true;
+      if (purpose.indexOf("any") >= 0) {
+        cov.has192 = true;
+        cov.has512 = true;
+      }
+      if (purpose.indexOf("maskable") >= 0)
+        cov.hasMaskable = true;
+      continue;
+    }
+    for (const s of sizes.list) {
+      const d = Math.min(s.w, s.h);
+      if (d > cov.largest) cov.largest = d;
+      if (purpose.indexOf("maskable") >= 0 && d >= 192)
+        cov.hasMaskable = true;
+      if (purpose.indexOf("any") >= 0) {
+        if (d >= 192) cov.has192 = true;
+        if (d >= 512) cov.has512 = true;
+      }
+    }
+  }
+  return cov;
+}
+function pwaHexToRgb(s) {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(s || "").trim());
+  if (!m) return null;
+  let h = m[1];
+  if (h.length === 3)
+    h = h.split("").map((c) => c + c).join("");
+  return [
+    parseInt(h.slice(0, 2), 16),
+    parseInt(h.slice(2, 4), 16),
+    parseInt(h.slice(4, 6), 16)
+  ];
+}
+function pwaColorOk(s) {
+  const v = String(s || "").trim();
+  if (pwaHexToRgb(v)) return true;
+  if (/^#[0-9a-f]{8}$/i.test(v)) return true;
+  const m = /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(,\s*(0|1|0?\.\d+)\s*)?\)$/.exec(v);
+  return !!m;
+}
+function pwaPrefill(meta, projectName) {
+  const name = meta && meta.title || projectName || "My app";
+  return {
+    name,
+    shortName: name.slice(0, 12).trim() || name,
+    description: meta && meta.description || "",
+    themeColor: meta && meta.themeColor && pwaColorOk(meta.themeColor) ? meta.themeColor : PWA_DEFAULT_THEME,
+    backgroundColor: PWA_DEFAULT_BACKGROUND,
+    display: "standalone",
+    startUrl: "",
+    scope: "./"
+  };
+}
+function pwaAudit(f) {
+  const items = [];
+  const add = (id, label, status, evidence) => items.push({ id, label, status, evidence });
+  add(
+    "entry",
+    "Entry page",
+    f.entryFound ? "pass" : "missing",
+    f.entryFound ? f.entryPath + " is the page the preview opens first" : "no HTML page was found in this project - a PWA needs a page to start from"
+  );
+  if (!f.manifestFound)
+    add(
+      "manifest",
+      "Manifest file",
+      "missing",
+      "no " + PWA_MANIFEST_NAMES.join(" or ") + " found - the manifest is what tells a browser the app's name, colours and icons"
+    );
+  else if (f.manifestError)
+    add(
+      "manifest",
+      "Manifest file",
+      "invalid",
+      f.manifestPath + " exists but does not parse: " + f.manifestError
+    );
+  else
+    add(
+      "manifest",
+      "Manifest file",
+      "pass",
+      f.manifestPath + " parses as JSON"
+    );
+  const m = f.manifest;
+  if (!m) {
+    add(
+      "name",
+      "App name",
+      "missing",
+      "no manifest yet, so no name is declared"
+    );
+    add(
+      "start",
+      "Start URL",
+      "missing",
+      "no manifest yet, so no start_url is declared"
+    );
+    add(
+      "display",
+      "Display mode",
+      "missing",
+      "no manifest yet, so no display mode is declared"
+    );
+    add(
+      "icons",
+      "Icons (192 + 512)",
+      "missing",
+      "no manifest yet, so no icons are declared"
+    );
+  } else {
+    add(
+      "name",
+      "App name",
+      m.name || m.short_name ? "pass" : "invalid",
+      m.name || m.short_name ? 'declared as "' + (m.name || m.short_name) + '"' : "the manifest is present but declares neither name nor short_name - a browser cannot offer to install an unnamed app"
+    );
+    if (m.start_url == null)
+      add(
+        "start",
+        "Start URL",
+        "invalid",
+        "the manifest is present but has no start_url - the browser would not know where the app starts"
+      );
+    else if (!String(m.start_url).trim())
+      add(
+        "start",
+        "Start URL",
+        "invalid",
+        "start_url is present but empty"
+      );
+    else
+      add(
+        "start",
+        "Start URL",
+        "pass",
+        'start_url is "' + m.start_url + '"'
+      );
+    if (m.display == null)
+      add(
+        "display",
+        "Display mode",
+        "invalid",
+        "the manifest is present but has no display field - browsers fall back to opening the app in a normal tab, which is not installable"
+      );
+    else if (PWA_DISPLAY_OK.indexOf(
+      String(m.display)
+    ) >= 0)
+      add(
+        "display",
+        "Display mode",
+        "pass",
+        'display is "' + m.display + '"'
+      );
+    else
+      add(
+        "display",
+        "Display mode",
+        "invalid",
+        'display is "' + m.display + '" - installable apps use standalone, fullscreen or minimal-ui'
+      );
+    const cov = pwaIconCoverage(m.icons);
+    if (cov.has192 && cov.has512)
+      add(
+        "icons",
+        "Icons (192 + 512)",
+        "pass",
+        cov.count + " icon(s) declared, covering 192 and 512 px" + (cov.hasMaskable ? ", plus a maskable icon" : "")
+      );
+    else if (!cov.count)
+      add(
+        "icons",
+        "Icons (192 + 512)",
+        "invalid",
+        "the manifest is present but declares no icons - install needs at least a 192 px and a 512 px icon"
+      );
+    else
+      add(
+        "icons",
+        "Icons (192 + 512)",
+        "invalid",
+        cov.count + " icon(s) declared but the largest is " + cov.largest + " px - install needs at least 192 and 512 px"
+      );
+  }
+  add(
+    "sw",
+    "Service worker file",
+    f.swFound ? "pass" : "missing",
+    f.swFound ? f.swPath + " is present" : "no service worker found (looked for " + PWA_SW_NAMES.join(", ") + " and any registered path) - without one the app cannot work offline and most browsers will not offer install"
+  );
+  if (!f.swFound)
+    add(
+      "swfetch",
+      "Service worker fetch handler",
+      "missing",
+      "no service worker yet, so nothing handles fetch events"
+    );
+  else
+    add(
+      "swfetch",
+      "Service worker fetch handler",
+      f.swHasFetch ? "pass" : "invalid",
+      f.swHasFetch ? f.swPath + " listens for fetch events" : f.swPath + " never listens for fetch - a service worker without a fetch handler cannot serve the app shell offline"
+    );
+  add(
+    "link-manifest",
+    "Manifest linked from the page",
+    f.wiringManifest ? "pass" : "missing",
+    f.wiringManifest ? "the entry page links the manifest" : 'the entry page has no <link rel="manifest"> - the browser never finds the manifest'
+  );
+  add(
+    "link-theme",
+    "Theme colour in the page",
+    f.wiringTheme ? "pass" : "missing",
+    f.wiringTheme ? "the entry page declares a theme-color" : 'no <meta name="theme-color"> in the entry page - not required to install, but the browser bar will not match the app'
+  );
+  add(
+    "link-sw",
+    "Service worker registered",
+    f.wiringSw ? "pass" : "missing",
+    f.wiringSw ? "registration found in " + f.swRegWhere : "nothing registers a service worker (the entry page and " + f.scannedJs + " script file(s) were checked)"
+  );
+  return items;
+}
+function pwaSummaryLine(items) {
+  let p = 0, mi = 0, iv = 0;
+  for (const it of items || []) {
+    if (it.status === "pass") p++;
+    else if (it.status === "invalid") iv++;
+    else mi++;
+  }
+  return p + " pass \xB7 " + mi + " missing \xB7 " + iv + " invalid";
+}
+function pwaManifestObject(fields, icons) {
+  const o = {};
+  o.name = fields.name;
+  o.short_name = fields.shortName;
+  if (fields.description)
+    o.description = fields.description;
+  o.start_url = fields.startUrl;
+  o.scope = fields.scope || "./";
+  o.display = fields.display;
+  o.background_color = fields.backgroundColor;
+  o.theme_color = fields.themeColor;
+  if (icons) o.icons = icons;
+  return o;
+}
+function pwaManifestText(fields, icons) {
+  return JSON.stringify(
+    pwaManifestObject(fields, icons),
+    null,
+    2
+  ) + "\n";
+}
+function pwaManifestImprove(existing, fields, icons) {
+  const o = {};
+  for (const k of Object.keys(existing || {}))
+    o[k] = existing[k];
+  o.name = fields.name;
+  o.short_name = fields.shortName;
+  if (fields.description)
+    o.description = fields.description;
+  o.start_url = fields.startUrl;
+  if (!o.scope) o.scope = fields.scope || "./";
+  o.display = fields.display;
+  o.background_color = fields.backgroundColor;
+  o.theme_color = fields.themeColor;
+  if (icons) o.icons = icons;
+  return o;
+}
+function pwaManifestObjectText(o) {
+  return JSON.stringify(o, null, 2) + "\n";
+}
+function pwaIconEntries(relDir) {
+  const d = relDir || "";
+  return [
+    {
+      src: d + "icon-192.png",
+      sizes: "192x192",
+      type: "image/png",
+      purpose: "any"
+    },
+    {
+      src: d + "icon-512.png",
+      sizes: "512x512",
+      type: "image/png",
+      purpose: "any"
+    },
+    {
+      src: d + "icon-maskable-512.png",
+      sizes: "512x512",
+      type: "image/png",
+      purpose: "maskable"
+    }
+  ];
+}
+function pwaIconFile(size, maskable) {
+  return maskable ? "icon-maskable-512.png" : "icon-" + size + ".png";
+}
+function pwaPrecachePlan(files, opts) {
+  const swDir = opts && opts.swDir || "";
+  const include = [], excluded = [];
+  let skipped = 0, total = 0;
+  const sorted = (files || []).filter((f) => f && f.type === "file").slice().sort((a, b) => a.path.localeCompare(b.path));
+  for (const f of sorted) {
+    const p = f.path;
+    if (opts && p === opts.swPath) {
+      excluded.push({
+        path: p,
+        size: f.size || 0,
+        reason: "the service worker itself is never precached"
+      });
+      continue;
+    }
+    if (swDir && p.indexOf(swDir) !== 0) {
+      excluded.push({
+        path: p,
+        size: f.size || 0,
+        reason: "outside the service worker's folder, so outside its scope"
+      });
+      continue;
+    }
+    const segs = p.split("/");
+    if (segs.some((s) => PWA_SKIP_DIRS.indexOf(s) >= 0)) {
+      skipped++;
+      continue;
+    }
+    const ext = (p.split(".").pop() || "").toLowerCase();
+    if (PWA_STATIC_EXTS.indexOf(ext) < 0) {
+      skipped++;
+      continue;
+    }
+    const size = f.size || 0;
+    if (size > PWA_PRECACHE_MAX_FILE) {
+      excluded.push({
+        path: p,
+        size,
+        reason: "over the 2 MB per-file precache limit (" + size + " bytes)"
+      });
+      continue;
+    }
+    if (total + size > PWA_PRECACHE_MAX_TOTAL) {
+      excluded.push({
+        path: p,
+        size,
+        reason: "over the 25 MB total precache budget"
+      });
+      continue;
+    }
+    total += size;
+    include.push(swDir ? p.slice(swDir.length) : p);
+  }
+  return { include, excluded, skipped, total };
+}
+function pwaFnv(text) {
+  let h = 2166136261;
+  const s = String(text || "");
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return ("0000000" + h.toString(16)).slice(-8);
+}
+function pwaCacheName(appName, urls) {
+  let slug = String(appName || "app").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+  if (!slug) slug = "app";
+  return slug + "-v" + pwaFnv(
+    (urls || []).join("\n")
+  );
+}
+function pwaSwBuild(cacheName, urls, startUrl) {
+  const list = (urls || []).map(
+    (u) => "  " + JSON.stringify("./" + u)
+  );
+  const lines = [
+    "// Generated by GhostIDE's Make it a PWA wizard.",
+    "// Cache-first app shell: the files below are",
+    "// precached on install; other same-origin",
+    "// GETs are served from the cache first and",
+    "// fall back to the network, and successful",
+    "// responses are added to the cache.",
+    "// The cache name carries a hash of the",
+    "// precache list, so a changed shell gets a",
+    "// fresh cache and the old one is deleted.",
+    "const CACHE = " + JSON.stringify(cacheName) + ";",
+    "const PRECACHE = [",
+    list.join(",\n"),
+    "];",
+    "const START = " + JSON.stringify("./" + (startUrl || "")) + ";",
+    "",
+    'self.addEventListener("install", (event) => {',
+    "  event.waitUntil(",
+    "    caches.open(CACHE)",
+    "      .then((cache) => cache.addAll(PRECACHE))",
+    "      .then(() => self.skipWaiting()));",
+    "});",
+    "",
+    'self.addEventListener("activate", (event) => {',
+    "  event.waitUntil(",
+    "    caches.keys().then((names) => Promise.all(",
+    "      names.filter((n) => n !== CACHE)",
+    "        .map((n) => caches.delete(n))))",
+    "      .then(() => self.clients.claim()));",
+    "});",
+    "",
+    'self.addEventListener("fetch", (event) => {',
+    "  const req = event.request;",
+    '  if (req.method !== "GET") return;',
+    "  const url = new URL(req.url);",
+    "  if (url.origin !== self.location.origin)",
+    "    return;",
+    "  event.respondWith(",
+    "    caches.match(req).then((hit) => {",
+    "      if (hit) return hit;",
+    "      return fetch(req).then((resp) => {",
+    "        if (resp && resp.status === 200) {",
+    "          const copy = resp.clone();",
+    "          caches.open(CACHE)",
+    "            .then((cache) => cache.put(req, copy));",
+    "        }",
+    "        return resp;",
+    "      }).catch(() => {",
+    '        if (req.mode === "navigate")',
+    "          return caches.match(START);",
+    '        throw new Error("offline and not cached: " + req.url);',
+    "      });",
+    "    }));",
+    "});",
+    ""
+  ];
+  return lines.join("\n");
+}
+function pwaWireHtml(html2, opts) {
+  const added = [];
+  let out = String(html2 || "");
+  const headBits = [];
+  if (!/<link\b[^>]*\brel\s*=\s*["'][^"']*manifest/i.test(out)) {
+    headBits.push('  <link rel="manifest" href="' + opts.manifestHref + '">');
+    added.push("manifest link");
+  }
+  if (opts.themeColor && !/<meta\b[^>]*\bname\s*=\s*["']theme-color/i.test(out)) {
+    headBits.push('  <meta name="theme-color" content="' + opts.themeColor + '">');
+    added.push("theme-color meta");
+  }
+  if (headBits.length) {
+    const block = headBits.join("\n") + "\n";
+    if (/<\/head\s*>/i.test(out))
+      out = out.replace(
+        /<\/head\s*>/i,
+        block + "</head>"
+      );
+    else if (/<head\b[^>]*>/i.test(out))
+      out = out.replace(
+        /<head\b[^>]*>/i,
+        (mm) => mm + "\n" + block
+      );
+    else out = block + out;
+  }
+  if (!/serviceWorker\s*\.\s*register/.test(out)) {
+    const script = '  <script>\n    if ("serviceWorker" in navigator) {\n      navigator.serviceWorker.register("' + opts.swPath + '");\n    }\n  <\/script>\n';
+    if (/<\/body\s*>/i.test(out))
+      out = out.replace(
+        /<\/body\s*>/i,
+        script + "</body>"
+      );
+    else out = out + script;
+    added.push("service worker registration");
+  }
+  return { html: out, added };
+}
+function pwaDiffLines(before, after) {
+  const A = String(before == null ? "" : before).split("\n");
+  const B = String(after == null ? "" : after).split("\n");
+  if (A.length * B.length > 25e4) return null;
+  const m = A.length, n = B.length, w = n + 1;
+  const dp = new Uint32Array((m + 1) * w);
+  for (let i2 = m - 1; i2 >= 0; i2--)
+    for (let j2 = n - 1; j2 >= 0; j2--)
+      dp[i2 * w + j2] = A[i2] === B[j2] ? dp[(i2 + 1) * w + j2 + 1] + 1 : Math.max(
+        dp[(i2 + 1) * w + j2],
+        dp[i2 * w + j2 + 1]
+      );
+  const out = [];
+  let i = 0, j = 0;
+  while (i < m && j < n) {
+    if (A[i] === B[j]) {
+      out.push({ t: " ", s: A[i] });
+      i++;
+      j++;
+    } else if (dp[(i + 1) * w + j] >= dp[i * w + j + 1]) {
+      out.push({ t: "-", s: A[i] });
+      i++;
+    } else {
+      out.push({ t: "+", s: B[j] });
+      j++;
+    }
+  }
+  while (i < m) out.push({ t: "-", s: A[i++] });
+  while (j < n) out.push({ t: "+", s: B[j++] });
+  return out;
+}
+function pwaIconGeometry(srcW, srcH, size, maskable) {
+  const box = maskable ? Math.floor(size * 0.8) : size;
+  const scale = Math.min(box / srcW, box / srcH);
+  const dw = Math.max(1, Math.round(srcW * scale));
+  const dh = Math.max(1, Math.round(srcH * scale));
+  return {
+    dw,
+    dh,
+    dx: Math.floor((size - dw) / 2),
+    dy: Math.floor((size - dh) / 2),
+    box
+  };
+}
+function pwaRenderIcon(src, size, bg, maskable) {
+  const data = new Uint8ClampedArray(size * size * 4);
+  for (let i = 0; i < size * size; i++) {
+    data[i * 4] = bg[0];
+    data[i * 4 + 1] = bg[1];
+    data[i * 4 + 2] = bg[2];
+    data[i * 4 + 3] = 255;
+  }
+  const g = pwaIconGeometry(
+    src.width,
+    src.height,
+    size,
+    maskable
+  );
+  for (let y = 0; y < g.dh; y++) {
+    const sy = Math.min(
+      src.height - 1,
+      Math.floor(y * src.height / g.dh)
+    );
+    for (let x = 0; x < g.dw; x++) {
+      const sx = Math.min(
+        src.width - 1,
+        Math.floor(x * src.width / g.dw)
+      );
+      const si = (sy * src.width + sx) * 4;
+      const di = ((g.dy + y) * size + g.dx + x) * 4;
+      const a = src.data[si + 3] / 255;
+      data[di] = Math.round(src.data[si] * a + data[di] * (1 - a));
+      data[di + 1] = Math.round(
+        src.data[si + 1] * a + data[di + 1] * (1 - a)
+      );
+      data[di + 2] = Math.round(
+        src.data[si + 2] * a + data[di + 2] * (1 - a)
+      );
+      data[di + 3] = 255;
+    }
+  }
+  return { width: size, height: size, data };
+}
+function pwaIconCandidates(files) {
+  const exts = [
+    "png",
+    "jpg",
+    "jpeg",
+    "svg",
+    "webp",
+    "gif",
+    "avif"
+  ];
+  const out = [];
+  for (const f of files || []) {
+    if (!f || f.type !== "file") continue;
+    const ext = (f.path.split(".").pop() || "").toLowerCase();
+    if (exts.indexOf(ext) < 0) continue;
+    const named = /(icon|favicon|logo|apple-touch)/i.test(f.path) ? 0 : 1;
+    out.push({
+      path: f.path,
+      size: f.size || 0,
+      named
+    });
+  }
+  out.sort((a, b) => a.named - b.named || b.size - a.size || a.path.localeCompare(b.path));
+  return out.map((c) => ({
+    path: c.path,
+    size: c.size
+  }));
+}
+function pwaTileColors(bgHex) {
+  const rgb = pwaHexToRgb(bgHex);
+  if (!rgb) return null;
+  const lin = (v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const lum = 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+  return {
+    bg: rgb,
+    fg: lum > 0.35 ? [23, 26, 33] : [255, 255, 255]
+  };
+}
+function pwaIntroLines() {
+  return [
+    "This wizard checks the current project against what a browser needs before it will offer to install a site as an app, then generates the missing pieces: a manifest, icons, a service worker, and the wiring in the entry page.",
+    "Nothing is written until you have seen the changes. An existing manifest or service worker is never overwritten silently - you will see the diff and choose."
+  ];
+}
+function pwaServingLines() {
+  return [
+    "Serving truth: a browser only offers to install a site from a secure context - an https:// address, or localhost on the device itself.",
+    "GhostIDE's preview on this device is localhost, so a converted project can be installed from the preview here. The LAN preview link is plain http:// to another device, which is NOT a secure context - the same project will not be installable from the LAN link.",
+    "To test installability the way a visitor gets it, serve the project over HTTPS or deploy it."
+  ];
+}
+try {
+  window.__ghostPwa = {
+    PWA_DEFAULT_THEME,
+    PWA_DEFAULT_BACKGROUND,
+    PWA_MANIFEST_NAMES,
+    PWA_SW_NAMES,
+    PWA_ICON_DIR,
+    PWA_ICON_SIZES,
+    PWA_PRECACHE_MAX_FILE,
+    PWA_PRECACHE_MAX_TOTAL,
+    pwaDirOf,
+    pwaResolvePath,
+    pwaExtractMeta,
+    pwaSwRegistrationIn,
+    pwaSwHasFetch,
+    pwaManifestParse,
+    pwaIconSizes,
+    pwaIconCoverage,
+    pwaHexToRgb,
+    pwaColorOk,
+    pwaPrefill,
+    pwaAudit,
+    pwaSummaryLine,
+    pwaManifestObject,
+    pwaManifestText,
+    pwaManifestImprove,
+    pwaManifestObjectText,
+    pwaIconEntries,
+    pwaIconFile,
+    pwaPrecachePlan,
+    pwaFnv,
+    pwaCacheName,
+    pwaSwBuild,
+    pwaWireHtml,
+    pwaDiffLines,
+    pwaIconGeometry,
+    pwaRenderIcon,
+    pwaIconCandidates,
+    pwaTileColors,
+    pwaIntroLines,
+    pwaServingLines
+  };
+} catch (e) {
+}
 function isNearBottom(st, ch, sh, thr) {
   return sh - (st + ch) <= (thr || 80);
 }
@@ -19749,6 +20574,7 @@ var I18N = {
   toolShipCheck: { en: "Ship check", es: "Comprobaci\xF3n de publicaci\xF3n" },
   toolWebPreview: { en: "Web preview", es: "Vista previa web" },
   toolSnapshots: { en: "Visual snapshots", es: "Instant\xE1neas visuales" },
+  toolPwa: { en: "Make it a PWA", es: "Convertir en PWA" },
   toolHealth: { en: "Code health", es: "Salud del c\xF3digo" },
   toolStreaks: { en: "\u{1F525} Streaks & digest", es: "\u{1F525} Racha y resumen" },
   toolUtils: { en: "Dev utilities", es: "Utilidades de desarrollo" },
@@ -23258,6 +24084,7 @@ var COMMANDS = [
   { title: "Ship check", run: () => $("toolShipCheck").click() },
   { title: "Web preview", run: () => $("toolWebPreview").click() },
   { title: "Visual snapshots", run: () => $("toolSnapshots").click() },
+  { title: "Make it a PWA", run: () => $("toolPwa").click() },
   { title: "Code health", run: () => $("toolHealth").click() },
   { title: "Streaks & digest", run: () => $("toolStreaks").click() },
   { title: "Tree checkpoints", run: () => $("toolTreeCkpts").click() },
@@ -36099,6 +36926,820 @@ async function snapRenderBaselines(baseBox) {
   }
 }
 $("toolSnapshots").onclick = openSnapshots;
+var pwaState = { gather: null, plan: null };
+async function pwaFetchText(path) {
+  try {
+    const r = await fetch("/api/file?path=" + encodeURIComponent(path));
+    const d = await r.json();
+    if (d.error) return null;
+    return d.content || "";
+  } catch (e) {
+    return null;
+  }
+}
+async function pwaGather() {
+  const lr = await fetch("/api/files");
+  const ld = await lr.json();
+  const files = ld.files || [];
+  const byPath = {};
+  for (const f of files) byPath[f.path] = f;
+  let entryPath = "";
+  if (currentFile && /\.html?$/i.test(currentFile) && byPath[currentFile])
+    entryPath = currentFile;
+  if (!entryPath) {
+    try {
+      const st = await pvFetchStatus();
+      if (st && st.entry && byPath[st.entry])
+        entryPath = st.entry;
+    } catch (e) {
+    }
+  }
+  if (!entryPath && byPath["index.html"])
+    entryPath = "index.html";
+  if (!entryPath) {
+    const rootHtml = files.filter((f) => f.type === "file" && /\.html?$/i.test(f.path) && f.path.indexOf("/") < 0);
+    if (rootHtml.length) entryPath = rootHtml[0].path;
+  }
+  if (!entryPath) {
+    const anyHtml = files.filter((f) => f.type === "file" && /\.html?$/i.test(f.path));
+    if (anyHtml.length) entryPath = anyHtml[0].path;
+  }
+  const entryDir = pwaDirOf(entryPath);
+  const entryText = entryPath ? await pwaFetchText(entryPath) || "" : "";
+  const meta = pwaExtractMeta(entryText);
+  let manifestPath = "";
+  const mCand = [];
+  if (meta.manifestHref)
+    mCand.push(pwaResolvePath(
+      entryDir,
+      meta.manifestHref
+    ));
+  for (const n of PWA_MANIFEST_NAMES) {
+    mCand.push(entryDir + n);
+    if (entryDir) mCand.push(n);
+  }
+  for (const c of mCand)
+    if (c && byPath[c]) {
+      manifestPath = c;
+      break;
+    }
+  let manifestText = "", manifest = null, manifestError = "";
+  if (manifestPath) {
+    manifestText = await pwaFetchText(
+      manifestPath
+    ) || "";
+    const pr = pwaManifestParse(manifestText);
+    manifest = pr.manifest;
+    manifestError = pr.error;
+  }
+  let swPath = "";
+  const swCand = [];
+  if (meta.swPath)
+    swCand.push(pwaResolvePath(entryDir, meta.swPath));
+  for (const n of PWA_SW_NAMES) {
+    swCand.push(entryDir + n);
+    if (entryDir) swCand.push(n);
+  }
+  for (const f of files) {
+    const base = f.path.split("/").pop();
+    if (PWA_SW_NAMES.indexOf(base) >= 0)
+      swCand.push(f.path);
+  }
+  for (const c of swCand)
+    if (c && byPath[c]) {
+      swPath = c;
+      break;
+    }
+  let swText = "";
+  if (swPath)
+    swText = await pwaFetchText(swPath) || "";
+  let wiringSw = meta.hasSwRegister;
+  let swRegWhere = wiringSw ? "the entry page" : "";
+  let scannedJs = 0;
+  if (!wiringSw) {
+    const jsFiles = files.filter((f) => f.type === "file" && /\.m?js$/i.test(f.path) && (f.size || 0) <= 262144).slice(0, 50);
+    for (const f of jsFiles) {
+      scannedJs++;
+      const t = await pwaFetchText(f.path);
+      const reg = t ? pwaSwRegistrationIn(t) : "";
+      if (!reg) continue;
+      wiringSw = true;
+      swRegWhere = f.path;
+      if (!swPath) {
+        const rp = pwaResolvePath(
+          pwaDirOf(f.path),
+          reg
+        );
+        if (rp && byPath[rp]) {
+          swPath = rp;
+          swText = await pwaFetchText(rp) || "";
+        }
+      }
+      break;
+    }
+  }
+  const facts = {
+    entryFound: !!entryPath,
+    entryPath,
+    manifestFound: !!manifestPath,
+    manifestPath,
+    manifestError,
+    manifest,
+    swFound: !!swPath,
+    swPath,
+    swHasFetch: swText ? pwaSwHasFetch(swText) : false,
+    wiringManifest: meta.hasManifestLink,
+    wiringTheme: meta.hasThemeMeta,
+    wiringSw,
+    swRegWhere,
+    scannedJs
+  };
+  return {
+    files,
+    byPath,
+    entryPath,
+    entryDir,
+    entryText,
+    meta,
+    manifestPath,
+    manifestText,
+    manifest,
+    swPath,
+    swText,
+    facts
+  };
+}
+function pwaRenderAudit(box, facts, heading) {
+  const items = pwaAudit(facts);
+  pvDiv(box, heading, "rwRow");
+  pvDiv(box, pwaSummaryLine(items), "dim");
+  const marks = {
+    pass: "\u2705",
+    missing: "\u274C",
+    invalid: "\u26A0\uFE0F"
+  };
+  for (const it of items) {
+    pvDiv(box, (marks[it.status] || "") + " " + it.label + " - " + it.evidence);
+  }
+  return items;
+}
+function pwaTextField(box, id, label, value) {
+  const row = document.createElement("div");
+  const lab = document.createElement("label");
+  lab.textContent = label + " ";
+  const inp = document.createElement("input");
+  inp.type = "text";
+  inp.id = id;
+  inp.setAttribute("aria-label", label);
+  inp.value = value || "";
+  lab.appendChild(inp);
+  row.appendChild(lab);
+  box.appendChild(row);
+  return inp;
+}
+function pwaColorField(box, id, label, value) {
+  const row = document.createElement("div");
+  const lab = document.createElement("label");
+  lab.textContent = label + " ";
+  const inp = document.createElement("input");
+  inp.type = "text";
+  inp.id = id;
+  inp.setAttribute("aria-label", label);
+  inp.value = value || "";
+  const pick = document.createElement("input");
+  pick.type = "color";
+  pick.setAttribute("aria-label", label + " picker");
+  if (pwaHexToRgb(value)) pick.value = value;
+  pick.oninput = () => {
+    inp.value = pick.value;
+  };
+  inp.oninput = () => {
+    if (pwaHexToRgb(inp.value.trim()))
+      pick.value = inp.value.trim();
+  };
+  lab.appendChild(inp);
+  row.appendChild(lab);
+  row.appendChild(pick);
+  box.appendChild(row);
+  return inp;
+}
+function pwaCheckField(box, id, label, checked) {
+  const row = document.createElement("div");
+  const lab = document.createElement("label");
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.id = id;
+  cb.checked = !!checked;
+  lab.appendChild(cb);
+  lab.appendChild(document.createTextNode(
+    " " + label
+  ));
+  row.appendChild(lab);
+  box.appendChild(row);
+  return cb;
+}
+function pwaShowText(box, title, text) {
+  pvDiv(box, title, "rwRow");
+  const pre = document.createElement("pre");
+  pre.textContent = text;
+  box.appendChild(pre);
+}
+function pwaShowDiff(box, title, before, after) {
+  const d = pwaDiffLines(before, after);
+  pvDiv(box, title, "rwRow");
+  const pre = document.createElement("pre");
+  if (!d) {
+    pre.textContent = "(too large to diff here - the new content is what gets written)";
+    box.appendChild(pre);
+    return;
+  }
+  const changed = d.filter((l) => l.t !== " ");
+  if (!changed.length) {
+    pre.textContent = "(no changes)";
+  } else {
+    pre.textContent = changed.map(
+      (l) => l.t + " " + l.s
+    ).join("\n");
+  }
+  box.appendChild(pre);
+}
+async function openPwaWizard() {
+  if (sshRefuse()) return;
+  hideTools();
+  $("todoTitle").textContent = "Make it a PWA";
+  const box = $("todoResults");
+  box.textContent = "";
+  $("todoPanel").classList.remove("hidden");
+  pvDiv(box, "Checking this project\u2026", "dim");
+  try {
+    const g = await pwaGather();
+    pwaState.gather = g;
+    pwaRenderWizard(box, g);
+  } catch (e) {
+    box.textContent = "";
+    pvDiv(box, "The PWA check could not run: " + e.message, "dim");
+  }
+}
+function pwaRenderWizard(box, g) {
+  box.textContent = "";
+  for (const line of pwaIntroLines())
+    pvDiv(box, line, "dim");
+  const items = pwaRenderAudit(
+    box,
+    g.facts,
+    "Installability check - " + (g.entryPath || "this project")
+  );
+  for (const line of pwaServingLines())
+    pvDiv(box, line, "dim");
+  if (!g.entryPath) {
+    pvDiv(box, "Add an HTML page (index.html) to this project first - there is nothing to convert yet.", "dim");
+    return;
+  }
+  const byId = {};
+  for (const it of items) byId[it.id] = it.status;
+  const need = (ids) => ids.some(
+    (i) => byId[i] !== "pass"
+  );
+  pvDiv(box, "Generate", "rwRow");
+  const fields = g.manifest ? {
+    name: g.manifest.name || g.meta.title || depProjectName(),
+    shortName: g.manifest.short_name || g.manifest.name || "",
+    description: g.manifest.description || g.meta.description || "",
+    themeColor: g.manifest.theme_color && pwaColorOk(g.manifest.theme_color) ? g.manifest.theme_color : pwaPrefill(
+      g.meta,
+      depProjectName()
+    ).themeColor,
+    backgroundColor: g.manifest.background_color || PWA_DEFAULT_BACKGROUND,
+    display: PWA_DISPLAY_OK.indexOf(
+      g.manifest.display
+    ) >= 0 ? g.manifest.display : "standalone",
+    startUrl: g.manifest.start_url || g.entryPath.split("/").pop(),
+    scope: "./"
+  } : Object.assign(
+    pwaPrefill(
+      g.meta,
+      depProjectName()
+    ),
+    { startUrl: g.entryPath.split("/").pop() }
+  );
+  pwaTextField(box, "pwaName", "Name", fields.name);
+  pwaTextField(
+    box,
+    "pwaShortName",
+    "Short name",
+    fields.shortName
+  );
+  pwaTextField(
+    box,
+    "pwaDesc",
+    "Description",
+    fields.description
+  );
+  pwaColorField(
+    box,
+    "pwaTheme",
+    "Theme colour",
+    fields.themeColor
+  );
+  pwaColorField(
+    box,
+    "pwaBg",
+    "Background colour",
+    fields.backgroundColor
+  );
+  const dRow = document.createElement("div");
+  const dLab = document.createElement("label");
+  dLab.textContent = "Display ";
+  const dSel = document.createElement("select");
+  dSel.id = "pwaDisplay";
+  dSel.setAttribute("aria-label", "Display mode");
+  for (const mode of [
+    "standalone",
+    "fullscreen",
+    "minimal-ui",
+    "browser"
+  ]) {
+    const o = document.createElement("option");
+    o.value = mode;
+    o.textContent = mode;
+    dSel.appendChild(o);
+  }
+  dSel.value = fields.display;
+  dLab.appendChild(dSel);
+  dRow.appendChild(dLab);
+  box.appendChild(dRow);
+  pwaTextField(
+    box,
+    "pwaStart",
+    "Start URL",
+    fields.startUrl
+  );
+  const cands = pwaIconCandidates(g.files);
+  const iRow = document.createElement("div");
+  const iLab = document.createElement("label");
+  iLab.textContent = "Icon source ";
+  const iSel = document.createElement("select");
+  iSel.id = "pwaIconSource";
+  iSel.setAttribute("aria-label", "Icon source");
+  for (const c of cands) {
+    const o = document.createElement("option");
+    o.value = c.path;
+    o.textContent = c.path + " (" + c.size + " bytes)";
+    iSel.appendChild(o);
+  }
+  const tile = document.createElement("option");
+  tile.value = "__tile__";
+  tile.textContent = "Letter tile from the app name";
+  iSel.appendChild(tile);
+  iLab.appendChild(iSel);
+  iRow.appendChild(iLab);
+  box.appendChild(iRow);
+  pwaCheckField(
+    box,
+    "pwaTglManifest",
+    g.manifestPath ? "Manifest (" + g.manifestPath + ")" : "Manifest (new manifest.json)",
+    need(["manifest", "name", "start", "display"])
+  );
+  if (g.manifestPath) {
+    const mRow = document.createElement("div");
+    const mLab = document.createElement("label");
+    mLab.textContent = "Existing manifest ";
+    const mSel = document.createElement("select");
+    mSel.id = "pwaManifestMode";
+    mSel.setAttribute(
+      "aria-label",
+      "Existing manifest handling"
+    );
+    const o1 = document.createElement("option");
+    o1.value = "improve";
+    o1.textContent = "Improve it - fill and fix the fields above, keep my other keys (diff shown first)";
+    const o2 = document.createElement("option");
+    o2.value = "leave";
+    o2.textContent = "Leave mine alone";
+    mSel.appendChild(o1);
+    mSel.appendChild(o2);
+    mLab.appendChild(mSel);
+    mRow.appendChild(mLab);
+    box.appendChild(mRow);
+  }
+  pwaCheckField(
+    box,
+    "pwaTglIcons",
+    "Icons (192, 512 and maskable 512, into " + g.entryDir + PWA_ICON_DIR + "/)",
+    need(["icons"])
+  );
+  pwaCheckField(
+    box,
+    "pwaTglSw",
+    g.swPath ? "Service worker (" + g.swPath + ")" : "Service worker (new service-worker.js)",
+    need(["sw", "swfetch"])
+  );
+  if (g.swPath) {
+    const sRow = document.createElement("div");
+    const sLab = document.createElement("label");
+    sLab.textContent = "Existing service worker ";
+    const sSel = document.createElement("select");
+    sSel.id = "pwaSwMode";
+    sSel.setAttribute(
+      "aria-label",
+      "Existing service worker handling"
+    );
+    const o1 = document.createElement("option");
+    o1.value = "regen";
+    o1.textContent = "Regenerate it from the current file list (diff shown first)";
+    const o2 = document.createElement("option");
+    o2.value = "leave";
+    o2.textContent = "Leave mine alone";
+    sSel.appendChild(o1);
+    sSel.appendChild(o2);
+    sLab.appendChild(sSel);
+    sRow.appendChild(sLab);
+    box.appendChild(sRow);
+  }
+  pwaCheckField(
+    box,
+    "pwaTglWire",
+    "Entry page wiring (manifest link, theme-color, registration)",
+    need([
+      "link-manifest",
+      "link-theme",
+      "link-sw"
+    ])
+  );
+  const btn = document.createElement("button");
+  btn.textContent = "Preview the changes";
+  btn.onclick = () => pwaRenderPlan(box);
+  box.appendChild(btn);
+}
+function pwaCollectFields() {
+  return {
+    name: $("pwaName").value.trim() || "My app",
+    shortName: $("pwaShortName").value.trim() || "My app",
+    description: $("pwaDesc").value.trim(),
+    themeColor: $("pwaTheme").value.trim() || PWA_DEFAULT_THEME,
+    backgroundColor: $("pwaBg").value.trim() || PWA_DEFAULT_BACKGROUND,
+    display: $("pwaDisplay").value,
+    startUrl: $("pwaStart").value.trim() || "index.html",
+    scope: "./"
+  };
+}
+function pwaBuildPlan(g) {
+  const fields = pwaCollectFields();
+  const doManifest = $("pwaTglManifest").checked && !($("pwaManifestMode") && $("pwaManifestMode").value === "leave");
+  const doIcons = $("pwaTglIcons").checked;
+  const doSw = $("pwaTglSw").checked && !($("pwaSwMode") && $("pwaSwMode").value === "leave");
+  const doWire = $("pwaTglWire").checked;
+  const iconRel = PWA_ICON_DIR + "/";
+  const icons = doIcons ? pwaIconEntries(iconRel) : null;
+  const manifestPath = g.manifestPath || g.entryDir + "manifest.json";
+  let manifestText = null;
+  if (doManifest) {
+    manifestText = g.manifest ? pwaManifestObjectText(pwaManifestImprove(
+      g.manifest,
+      fields,
+      icons
+    )) : pwaManifestText(fields, icons);
+  } else if (doIcons && g.manifest) {
+    manifestText = pwaManifestObjectText(
+      pwaManifestImprove(
+        g.manifest,
+        {
+          name: g.manifest.name || fields.name,
+          shortName: g.manifest.short_name || fields.shortName,
+          description: g.manifest.description || "",
+          themeColor: g.manifest.theme_color || fields.themeColor,
+          backgroundColor: g.manifest.background_color || fields.backgroundColor,
+          display: g.manifest.display || fields.display,
+          startUrl: g.manifest.start_url || fields.startUrl,
+          scope: g.manifest.scope || "./"
+        },
+        icons
+      )
+    );
+  }
+  const swPath = g.swPath || g.entryDir + "service-worker.js";
+  const planFiles = manifestText != null && !g.byPath[manifestPath] ? g.files.concat([{
+    path: manifestPath,
+    type: "file",
+    size: manifestText.length
+  }]) : g.files;
+  const plan = pwaPrecachePlan(
+    planFiles,
+    { swDir: g.entryDir, swPath }
+  );
+  const cacheName = pwaCacheName(
+    fields.name,
+    plan.include
+  );
+  const swText = doSw ? pwaSwBuild(
+    cacheName,
+    plan.include,
+    fields.startUrl.replace(/^\.\//, "").replace(/^\//, "")
+  ) : null;
+  const manifestHref = manifestPath.indexOf(
+    g.entryDir
+  ) === 0 ? manifestPath.slice(g.entryDir.length) : manifestPath;
+  const swHref = swPath.indexOf(g.entryDir) === 0 ? swPath.slice(g.entryDir.length) : swPath;
+  const wired = doWire ? pwaWireHtml(
+    g.entryText,
+    {
+      manifestHref,
+      themeColor: fields.themeColor,
+      swPath: swHref
+    }
+  ) : null;
+  const iconSource = $("pwaIconSource").value;
+  return {
+    fields,
+    doManifest,
+    doIcons,
+    doSw,
+    doWire,
+    icons,
+    manifestPath,
+    manifestText,
+    swPath,
+    swText,
+    plan,
+    cacheName,
+    wired,
+    iconSource
+  };
+}
+function pwaRenderPlan(box) {
+  const g = pwaState.gather;
+  const plan = pwaBuildPlan(g);
+  pwaState.plan = plan;
+  box.textContent = "";
+  pvDiv(box, "Review - nothing has been written yet", "rwRow");
+  if (plan.doIcons) {
+    pvDiv(box, "Icons: three PNGs into " + g.entryDir + PWA_ICON_DIR + "/ (" + (plan.iconSource === "__tile__" ? "letter tile from the app name" : "from " + plan.iconSource) + ")", "dim");
+  }
+  if (plan.manifestText != null) {
+    if (g.manifest)
+      pwaShowDiff(
+        box,
+        "Manifest " + plan.manifestPath + " - changes",
+        g.manifestText,
+        plan.manifestText
+      );
+    else
+      pwaShowText(box, "New manifest " + plan.manifestPath, plan.manifestText);
+  }
+  if (plan.swText != null) {
+    pvDiv(box, "Service worker precache: " + plan.plan.include.length + " file(s), " + plan.plan.total + " bytes; cache name " + plan.cacheName, "dim");
+    for (const ex of plan.plan.excluded)
+      pvDiv(box, "Not precached: " + ex.path + " - " + ex.reason, "dim");
+    if (plan.plan.skipped)
+      pvDiv(box, plan.plan.skipped + " file(s) are not static shell files and are not precached (they are still served normally and cached as they are fetched).", "dim");
+    if (g.swPath)
+      pwaShowDiff(
+        box,
+        "Service worker " + plan.swPath + " - changes",
+        g.swText,
+        plan.swText
+      );
+    else
+      pwaShowText(box, "New service worker " + plan.swPath, plan.swText);
+  }
+  if (plan.wired) {
+    if (plan.wired.added.length)
+      pwaShowDiff(box, "Entry page " + g.entryPath + " - wiring (" + plan.wired.added.join(", ") + ")", g.entryText, plan.wired.html);
+    else
+      pvDiv(
+        box,
+        "Entry page: the wiring is already complete, nothing to add.",
+        "dim"
+      );
+  }
+  if (!plan.doIcons && plan.manifestText == null && plan.swText == null && !(plan.wired && plan.wired.added.length)) {
+    pvDiv(box, "Nothing selected to write.", "dim");
+  }
+  const row = document.createElement("div");
+  const writeBtn = document.createElement("button");
+  writeBtn.textContent = "Write these files";
+  writeBtn.onclick = () => pwaApplyPlan(box);
+  row.appendChild(writeBtn);
+  const backBtn = document.createElement("button");
+  backBtn.textContent = "\u2190 Back";
+  backBtn.onclick = () => pwaRenderWizard(box, pwaState.gather);
+  row.appendChild(backBtn);
+  box.appendChild(row);
+}
+async function pwaDecodeImage(path) {
+  const r = await fetch("/api/raw?path=" + encodeURIComponent(path));
+  if (!r.ok)
+    throw new Error("could not read " + path);
+  const blob = await r.blob();
+  try {
+    const bmp = await createImageBitmap(blob);
+    const cv = document.createElement("canvas");
+    cv.width = bmp.width;
+    cv.height = bmp.height;
+    const cx = cv.getContext("2d");
+    cx.drawImage(bmp, 0, 0);
+    const d = cx.getImageData(
+      0,
+      0,
+      bmp.width,
+      bmp.height
+    );
+    return {
+      width: d.width,
+      height: d.height,
+      data: d.data
+    };
+  } catch (e) {
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = new Image();
+      await new Promise((res, rej) => {
+        img.onload = res;
+        img.onerror = rej;
+        img.src = url;
+      });
+      const w = img.naturalWidth || 512;
+      const h = img.naturalHeight || 512;
+      const cv = document.createElement("canvas");
+      cv.width = w;
+      cv.height = h;
+      const cx = cv.getContext("2d");
+      cx.drawImage(img, 0, 0, w, h);
+      const d = cx.getImageData(0, 0, w, h);
+      return {
+        width: d.width,
+        height: d.height,
+        data: d.data
+      };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+}
+function pwaLetterTile(letter, bgHex) {
+  const colors = pwaTileColors(bgHex) || { bg: [23, 26, 33], fg: [255, 255, 255] };
+  const cv = document.createElement("canvas");
+  cv.width = 512;
+  cv.height = 512;
+  const cx = cv.getContext("2d");
+  cx.fillStyle = "rgb(" + colors.bg.join(",") + ")";
+  cx.fillRect(0, 0, 512, 512);
+  cx.fillStyle = "rgb(" + colors.fg.join(",") + ")";
+  cx.font = "bold 300px sans-serif";
+  cx.textAlign = "center";
+  cx.textBaseline = "middle";
+  cx.fillText(letter || "A", 256, 272);
+  const d = cx.getImageData(0, 0, 512, 512);
+  return {
+    width: d.width,
+    height: d.height,
+    data: d.data
+  };
+}
+function pwaPixelsToB64(img) {
+  return new Promise((resolve, reject) => {
+    const cv = document.createElement("canvas");
+    cv.width = img.width;
+    cv.height = img.height;
+    cv.getContext("2d").putImageData(
+      new ImageData(
+        new Uint8ClampedArray(img.data),
+        img.width,
+        img.height
+      ),
+      0,
+      0
+    );
+    cv.toBlob((blob) => {
+      if (!blob) {
+        reject(new Error("icon encoding failed"));
+        return;
+      }
+      blob.arrayBuffer().then((buf) => {
+        const bytes = new Uint8Array(buf);
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 32768)
+          bin += String.fromCharCode.apply(
+            null,
+            bytes.subarray(i, i + 32768)
+          );
+        resolve(btoa(bin));
+      }, reject);
+    }, "image/png");
+  });
+}
+async function pwaWriteText(path, content) {
+  const r = await postJson(
+    "/api/file",
+    { path, content }
+  );
+  if (r.error) throw new Error(r.error);
+}
+async function pwaWritePng(path, b64) {
+  const resp = await fetch("/api/file64", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, base64: b64 })
+  });
+  const r = await resp.json();
+  if (r.error) throw new Error(r.error);
+}
+async function pwaApplyPlan(box) {
+  const g = pwaState.gather;
+  const plan = pwaState.plan;
+  box.textContent = "";
+  pvDiv(box, "Writing\u2026", "dim");
+  try {
+    if (plan.doIcons) {
+      const src = plan.iconSource === "__tile__" ? pwaLetterTile(
+        (plan.fields.name || "A").charAt(0).toUpperCase(),
+        plan.fields.backgroundColor
+      ) : await pwaDecodeImage(plan.iconSource);
+      const bg = pwaHexToRgb(
+        plan.fields.backgroundColor
+      ) || [255, 255, 255];
+      for (const size of [192, 512]) {
+        const img = pwaRenderIcon(
+          src,
+          size,
+          bg,
+          false
+        );
+        await pwaWritePng(
+          g.entryDir + PWA_ICON_DIR + "/" + pwaIconFile(size, false),
+          await pwaPixelsToB64(img)
+        );
+      }
+      const mask = pwaRenderIcon(src, 512, bg, true);
+      await pwaWritePng(
+        g.entryDir + PWA_ICON_DIR + "/" + pwaIconFile(512, true),
+        await pwaPixelsToB64(mask)
+      );
+      pvDiv(box, "Icons written to " + g.entryDir + PWA_ICON_DIR + "/");
+    }
+    if (plan.manifestText != null) {
+      await pwaWriteText(
+        plan.manifestPath,
+        plan.manifestText
+      );
+      pvDiv(box, "Manifest written: " + plan.manifestPath);
+    }
+    if (plan.swText != null) {
+      await pwaWriteText(plan.swPath, plan.swText);
+      pvDiv(box, "Service worker written: " + plan.swPath);
+    }
+    if (plan.wired && plan.wired.added.length) {
+      await pwaWriteText(
+        g.entryPath,
+        plan.wired.html
+      );
+      pvDiv(box, "Entry page wired: " + g.entryPath + " (the previous content is in Local History)");
+    }
+  } catch (e) {
+    pvDiv(box, "Writing stopped: " + e.message + " - check the files before running the wizard again.", "dim");
+    return;
+  }
+  pvDiv(box, "Done. Re-checking\u2026", "rwRow");
+  try {
+    const g2 = await pwaGather();
+    pwaState.gather = g2;
+    pwaRenderAudit(
+      box,
+      g2.facts,
+      "After generating"
+    );
+  } catch (e) {
+    pvDiv(box, "The re-check could not run: " + e.message, "dim");
+  }
+  for (const line of pwaServingLines())
+    pvDiv(box, line, "dim");
+  try {
+    const st = await pvFetchStatus();
+    const btn = document.createElement("button");
+    if (st && st.active) {
+      btn.textContent = "Open preview";
+      btn.onclick = () => $("toolWebPreview").click();
+    } else {
+      btn.textContent = "Start preview";
+      btn.onclick = async () => {
+        try {
+          const r = await postJson(
+            "/api/preview/start",
+            { entry: g.entryPath, share: false }
+          );
+          if (r.error) throw new Error(r.error);
+          btn.textContent = "Open preview";
+          btn.onclick = () => $("toolWebPreview").click();
+        } catch (e) {
+          pvDiv(box, "Preview start failed: " + e.message, "dim");
+        }
+      };
+    }
+    box.appendChild(btn);
+  } catch (e) {
+  }
+}
+$("toolPwa").onclick = openPwaWizard;
 async function openBackup() {
   hideTools();
   $("todoTitle").textContent = "Encrypted backup";

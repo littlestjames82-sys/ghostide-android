@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.61.0",
+   "date": "Dec 8, 2026",
+   "goal": "PWA converter",
+   "summary": "Wave 4. Audit: a static project reaches the app as a /api/files listing plus an entry HTML (the v3.59 preview's entry, default index.html); nothing in the app looked for a user project's manifest or service worker before"
+  },
+  {
    "version": "3.60.0",
    "date": "Dec 8, 2026",
    "goal": "Visual regression snapshots",
