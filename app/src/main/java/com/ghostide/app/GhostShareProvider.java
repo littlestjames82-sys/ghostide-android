@@ -25,9 +25,20 @@ public class GhostShareProvider extends ContentProvider {
 
     private File resolve(Uri uri) throws FileNotFoundException {
         try {
+            String rel0 = Uri.decode(uri.getPath());
+            /* v3.29: the one non-workspace file this provider
+               serves is the verified update APK, at the fixed
+               path update/ghostide-update.apk under filesDir.
+               UpdateDownload only lets that file exist after
+               its SHA-256 and size matched the update
+               manifest, so handing it to the installer
+               through this URI cannot serve anything else. */
+            if ("/update/ghostide-update.apk".equals(rel0))
+                return new File(getContext().getFilesDir(),
+                                "update/ghostide-update.apk");
             File root = new File(getContext().getFilesDir(),
                                  "workspace");
-            String rel = Uri.decode(uri.getPath());
+            String rel = rel0;
             if (rel.startsWith("/")) rel = rel.substring(1);
             File f = new File(root, rel);
             String canonRoot = root.getCanonicalPath();
@@ -67,6 +78,8 @@ public class GhostShareProvider extends ContentProvider {
         if (n.endsWith(".json")) return "application/json";
         if (n.endsWith(".zip")) return "application/zip";
         if (n.endsWith(".pdf")) return "application/pdf";
+        if (n.endsWith(".apk"))
+            return "application/vnd.android.package-archive";
         return "text/plain";
     }
 

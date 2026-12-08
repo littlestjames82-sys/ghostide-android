@@ -1319,11 +1319,10 @@ public class MainActivity extends Activity {
         }
 
         /* Mobile Cycle 1 (M5): hand a URL to the system
-           browser - the APK update check's Download
-           button. https only, and that is all it does:
-           the app itself never downloads or installs an
-           update; the user installs the APK the browser
-           fetched, over this build, themselves. */
+           browser. https only. Since v3.29 this is the
+           update flow's FALLBACK (bridge absent, or the
+           in-app download could not start); the primary
+           path is the verified in-app download below. */
         @android.webkit.JavascriptInterface
         public void openExternal(final String url) {
             if (url == null || !url.startsWith("https://"))
@@ -1337,6 +1336,59 @@ public class MainActivity extends Activity {
                     } catch (Exception ignored) {}
                 }
             });
+        }
+
+        /* v3.29: verified in-app update download. The
+           page passes the manifest's own facts (apkUrl,
+           sha256, sizeBytes, version); UpdateDownload
+           streams the APK into app-private storage and
+           verifies size AND SHA-256 against them. The
+           page polls updateDownloadStatus() for progress
+           and calls updateInstall() only when the status
+           says "verified" - a mismatch deletes the file
+           and install stays "not-ready", so a bad
+           download can never reach the installer. */
+        @android.webkit.JavascriptInterface
+        public boolean updateDownloadStart(final String url,
+                final String sha256, final long sizeBytes,
+                final String version) {
+            try {
+                return UpdateDownload.start(
+                    getApplicationContext(), url, sha256,
+                    sizeBytes, version);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        public String updateDownloadStatus() {
+            try {
+                return UpdateDownload.statusJson();
+            } catch (Exception e) {
+                return "{\"state\":\"error\",\"error\":"
+                    + "\"status unavailable\"}";
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        public void updateDownloadCancel() {
+            try { UpdateDownload.cancel(); }
+            catch (Exception ignored) {}
+        }
+
+        /* Returns "started", "need-permission" (the
+           system screen for allowing installs from
+           GhostIDE was opened; the verified file waits
+           and a later call retries), or "not-ready". */
+        @android.webkit.JavascriptInterface
+        public String updateInstall() {
+            try {
+                return UpdateDownload.install(
+                    getApplicationContext());
+            } catch (Exception e) {
+                return "not-ready";
+            }
         }
     }
 

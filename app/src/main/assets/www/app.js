@@ -41856,12 +41856,45 @@
     if (code2 <= currentCode) return null;
     if (!manifest.version || !manifest.apkUrl || !/^https:\/\//i.test(String(manifest.apkUrl)))
       return null;
+    const sha = typeof manifest.sha256 === "string" && /^[0-9a-f]{64}$/i.test(manifest.sha256) ? manifest.sha256.toLowerCase() : "";
+    const size = typeof manifest.sizeBytes === "number" && isFinite(manifest.sizeBytes) && manifest.sizeBytes > 0 ? Math.floor(manifest.sizeBytes) : 0;
     return {
       version: String(manifest.version),
       versionCode: code2,
       apkUrl: String(manifest.apkUrl),
+      sha256: sha,
+      sizeBytes: size,
       notesUrl: typeof manifest.notesUrl === "string" ? manifest.notesUrl : ""
     };
+  }
+  function apkUpdateInAppAvailable(notice, bridge) {
+    return !!notice && !!notice.sha256 && notice.sizeBytes > 0 && !!bridge && typeof bridge.updateDownloadStart === "function" && typeof bridge.updateDownloadStatus === "function" && typeof bridge.updateInstall === "function";
+  }
+  function apkUpdateStatusView(status) {
+    const s = status && typeof status === "object" ? status : {};
+    const state = typeof s.state === "string" ? s.state : "idle";
+    if (state === "running")
+      return {
+        phase: "downloading",
+        installOffered: false,
+        percent: typeof s.percent === "number" ? s.percent : -1
+      };
+    if (state === "verified")
+      return {
+        phase: "verified",
+        installOffered: true,
+        version: typeof s.version === "string" ? s.version : "",
+        shaShort: typeof s.shaShort === "string" ? s.shaShort : ""
+      };
+    if (state === "error")
+      return {
+        phase: "failed",
+        installOffered: false,
+        error: typeof s.error === "string" && s.error ? s.error : "download failed"
+      };
+    if (state === "cancelled")
+      return { phase: "cancelled", installOffered: false };
+    return { phase: "idle", installOffered: false };
   }
   function apkUpdateManualMessage(res, currentVersion) {
     if (!res || res.error)
@@ -41910,26 +41943,49 @@
       apkUpdateEvaluate,
       apkUpdateManualMessage,
       apkUpdateRun,
+      apkUpdateInAppAvailable,
+      apkUpdateStatusView,
       showApkUpdateNotice,
       hideApkUpdateNotice
     };
   } catch (e) {
   }
   var apkUpdateNoticeData = null;
+  var apkUpdatePollTimer = null;
+  function apkUpdateBannerButtons(mode) {
+    const dl = $("updateDownloadBtn");
+    const inst = $("updateInstallBtn");
+    const cancel = $("updateCancelBtn");
+    if (dl) dl.classList.toggle(
+      "hidden",
+      mode === "downloading" || mode === "verified"
+    );
+    if (inst) inst.classList.toggle(
+      "hidden",
+      mode !== "verified"
+    );
+    if (cancel) cancel.classList.toggle(
+      "hidden",
+      mode !== "downloading"
+    );
+  }
   function showApkUpdateNotice(notice) {
     const b = $("updateBanner");
     if (!b || !notice) return;
     apkUpdateNoticeData = notice;
-    $("updateBannerBody").textContent = "GhostIDE v" + notice.version + " is available. Download opens the new APK in your browser; install it over this build to update. The app itself never downloads or installs updates.";
+    apkUpdateBannerButtons("offer");
+    $("updateBannerBody").textContent = "GhostIDE v" + notice.version + " is available. Download fetches it inside the app and verifies it against the update manifest before offering to install.";
     b.classList.remove("hidden");
   }
   function hideApkUpdateNotice() {
     const b = $("updateBanner");
     if (b) b.classList.add("hidden");
+    if (apkUpdatePollTimer) {
+      clearInterval(apkUpdatePollTimer);
+      apkUpdatePollTimer = null;
+    }
   }
-  function apkUpdateOpenDownload() {
-    const n = apkUpdateNoticeData;
-    if (!n || !/^https:\/\//i.test(n.apkUrl)) return;
+  function apkUpdateOpenExternalFallback(n) {
     try {
       if (window.GhostNative && window.GhostNative.openExternal) {
         window.GhostNative.openExternal(n.apkUrl);
@@ -41941,6 +41997,89 @@
       window.open(n.apkUrl, "_blank");
     } catch (e) {
     }
+  }
+  function apkUpdatePoll() {
+    let status = null;
+    try {
+      status = JSON.parse(
+        window.GhostNative.updateDownloadStatus()
+      );
+    } catch (e) {
+    }
+    const view2 = apkUpdateStatusView(status);
+    const body = $("updateBannerBody");
+    const n = apkUpdateNoticeData;
+    if (view2.phase === "downloading") {
+      if (body) body.textContent = "Downloading GhostIDE v" + (n ? n.version : "") + (view2.percent >= 0 ? " - " + view2.percent + "%" : "\u2026");
+      return;
+    }
+    clearInterval(apkUpdatePollTimer);
+    apkUpdatePollTimer = null;
+    if (view2.phase === "verified") {
+      apkUpdateBannerButtons("verified");
+      if (body) body.textContent = "GhostIDE v" + view2.version + " downloaded and verified (SHA-256 " + view2.shaShort + "\u2026, size and checksum match the update manifest). Install hands it to the Android installer.";
+      return;
+    }
+    if (view2.phase === "cancelled") {
+      apkUpdateBannerButtons("offer");
+      if (body) body.textContent = "Download cancelled. Download restarts it inside the app, verified against the update manifest.";
+      return;
+    }
+    apkUpdateBannerButtons("failed");
+    if (body) body.textContent = "Update download failed: " + (view2.error || "") + " No file was kept. Download retries in the app, or use the browser instead:";
+    const bb = $("updateBanner");
+    if (bb && n) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "Open in browser";
+      btn.onclick = () => apkUpdateOpenExternalFallback(n);
+      body.appendChild(document.createTextNode(" "));
+      body.appendChild(btn);
+    }
+  }
+  function apkUpdateOpenDownload() {
+    const n = apkUpdateNoticeData;
+    if (!n || !/^https:\/\//i.test(n.apkUrl)) return;
+    let bridge = null;
+    try {
+      bridge = window.GhostNative || null;
+    } catch (e) {
+    }
+    if (apkUpdateInAppAvailable(n, bridge)) {
+      let started = false;
+      try {
+        started = !!bridge.updateDownloadStart(
+          n.apkUrl,
+          n.sha256,
+          n.sizeBytes,
+          n.version
+        );
+      } catch (e) {
+      }
+      if (started) {
+        apkUpdateBannerButtons("downloading");
+        $("updateBannerBody").textContent = "Downloading GhostIDE v" + n.version + "\u2026";
+        const b = $("updateBanner");
+        if (b) b.classList.remove("hidden");
+        clearInterval(apkUpdatePollTimer);
+        apkUpdatePollTimer = setInterval(apkUpdatePoll, 700);
+        return "inapp";
+      }
+    }
+    apkUpdateOpenExternalFallback(n);
+    return "external";
+  }
+  function apkUpdateInstallNow() {
+    let r = "not-ready";
+    try {
+      r = window.GhostNative.updateInstall();
+    } catch (e) {
+    }
+    const body = $("updateBannerBody");
+    if (r === "need-permission" && body)
+      body.textContent = "Android needs GhostIDE allowed to install updates. The system settings screen is open - allow it, come back, and tap Install again. The verified download is kept.";
+    else if (r === "not-ready" && body)
+      body.textContent = "The verified update is not ready to install. Download it again to re-verify.";
   }
   async function apkUpdateFetchText(url) {
     const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
@@ -42015,8 +42154,20 @@
   }
   var updDlBtn = $("updateDownloadBtn");
   if (updDlBtn) updDlBtn.onclick = () => {
-    apkUpdateOpenDownload();
-    hideApkUpdateNotice();
+    if (apkUpdateOpenDownload() !== "inapp")
+      hideApkUpdateNotice();
+  };
+  var updInstallBtn = $("updateInstallBtn");
+  if (updInstallBtn) updInstallBtn.onclick = () => {
+    apkUpdateInstallNow();
+  };
+  var updCancelBtn = $("updateCancelBtn");
+  if (updCancelBtn) updCancelBtn.onclick = () => {
+    try {
+      if (window.GhostNative && window.GhostNative.updateDownloadCancel)
+        window.GhostNative.updateDownloadCancel();
+    } catch (e) {
+    }
   };
   var updLaterBtn = $("updateLaterBtn");
   if (updLaterBtn) updLaterBtn.onclick = () => {
