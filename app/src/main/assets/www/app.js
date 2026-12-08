@@ -14741,18 +14741,40 @@ $("setSendKey").onchange = (e) => {
 };
 $("setPing").checked = notifyEnabled();
 $("setPing").onchange = (e) => {
-  try {
-    localStorage.setItem(
-      "ghostide-notify",
-      e.target.checked ? "1" : "0"
-    );
-  } catch (err) {
-  }
-  if (e.target.checked && "Notification" in window && Notification.permission === "default")
-    Notification.requestPermission().catch(() => {
-    });
-  refreshNotifyBtn();
+  setNotifyEnabled(e.target.checked);
 };
+var setBgAlertsEl = $("setBgAlerts");
+if (setBgAlertsEl) {
+  setBgAlertsEl.checked = notifyEnabled();
+  setBgAlertsEl.onchange = (e) => {
+    setNotifyEnabled(e.target.checked);
+  };
+}
+var bgAlertsPermBtnEl = $("bgAlertsPermBtn");
+if (bgAlertsPermBtnEl) {
+  bgAlertsPermBtnEl.onclick = () => {
+    try {
+      if (window.GhostNative && window.GhostNative.openNotificationSettings)
+        window.GhostNative.openNotificationSettings();
+    } catch (e) {
+    }
+  };
+}
+function refreshBgAlertsRow() {
+  const row = $("bgAlertsPermRow");
+  if (!row) return;
+  let denied = false;
+  try {
+    denied = !!(window.GhostNative && window.GhostNative.notificationsGranted && !window.GhostNative.notificationsGranted());
+  } catch (e) {
+    denied = false;
+  }
+  row.classList.toggle("hidden", !denied);
+}
+refreshBgAlertsRow();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshBgAlertsRow();
+});
 $("setTimestamps").checked = !!settings.timestamps;
 $("setTimestamps").onchange = (e) => {
   settings.timestamps = e.target.checked;
@@ -19794,6 +19816,30 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) pollApprovalOpen();
 });
 setTimeout(pollApprovalOpen, 1500);
+function focusCompletion(kind) {
+  if (kind === "models") {
+    openModelsPanel();
+    return;
+  }
+  if (kind === "agent" || kind === "plan" || kind === "tests") {
+    const vc = $("viewChat");
+    if (vc) vc.click();
+  }
+}
+function pollCompletionOpen() {
+  try {
+    if (window.GhostNative && window.GhostNative.takeCompletionOpen) {
+      const kind = window.GhostNative.takeCompletionOpen();
+      if (kind) focusCompletion(kind);
+    }
+  } catch (e) {
+  }
+}
+window.__ghostCompletionFocus = focusCompletion;
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) pollCompletionOpen();
+});
+setTimeout(pollCompletionOpen, 1600);
 function taskOriginWord(rec) {
   return rec && rec.createdBy === "android" ? "Android" : "Desktop";
 }
@@ -21530,9 +21576,10 @@ async function runAgent(task, opts) {
     addMsg("GHOST", "\u{1F916} Done: " + summary + " (Run: " + trail.filter((t) => t.step > 0).length + " step(s), " + repairs + " repair round(s), " + Math.round((Date.now() - agentT0) / 1e3) + "s.)");
   }
   agentPillHide();
-  notifyDone(
-    "Agent finished",
-    "The agent task ended (" + outcome + ").",
+  notifyRunDone(
+    "agent",
+    task,
+    outcome === "done" || outcome === "asked",
     agentT0
   );
   if (agentQueue.length) {
@@ -21809,9 +21856,10 @@ async function runPlan(task) {
     skipped: []
   });
   agentPillHide();
-  notifyDone(
-    "Plan finished",
-    "The planning run ended (" + outcome + ").",
+  notifyRunDone(
+    "plan",
+    task,
+    outcome === "done" || outcome === "asked",
     planT0
   );
 }
@@ -22861,7 +22909,12 @@ async function runFixLoop() {
   const verdict = outcome === "green" ? "\u2705 All tests pass now (" + res.passed + " of " + res.results.length + ")." : outcome === "stopped" ? "\u23F9 Stopped. Tests still failing: " + res.failed + "." : outcome === "asked" ? "\u2753 Ghost stopped to ask a question (above)." : "\u{1F9EF} Still " + res.failed + " failing after the loop. The attempt log above shows every round.";
   addMsg("GHOST", "\u{1F6E0} Fix-my-tests: " + verdict);
   openFixReport(log, verdict, backups, touched);
-  notifyDone("Fix-my-tests finished", verdict, fixT0);
+  notifyRunDone(
+    "tests",
+    "Fix my tests",
+    outcome === "green",
+    fixT0
+  );
 }
 function openFixReport(log, verdict, backups, touched) {
   $("todoTitle").textContent = "\u{1F6E0} Fix-my-tests report";
@@ -24077,6 +24130,61 @@ try {
   window.__ghostPing = { pingWorthIt, PING_MIN_MS };
 } catch (e) {
 }
+var ALERT_KINDS = ["agent", "plan", "tests"];
+function alertCleanName(s) {
+  return String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+}
+function completionNameFor(taskTitle, wsPath) {
+  const t = alertCleanName(taskTitle);
+  if (t) return t;
+  const parts = String(wsPath || "").split("/").filter((x) => x.length);
+  const base = parts.length ? alertCleanName(parts[parts.length - 1]) : "";
+  return base || "Agent task";
+}
+function completionPayload(kind, name, ok) {
+  return {
+    kind: ALERT_KINDS.indexOf(kind) >= 0 ? kind : "agent",
+    name: completionNameFor(name, ""),
+    ok: !!ok
+  };
+}
+function completionWords(kind, name, ok) {
+  const what = kind === "plan" ? "Plan run" : kind === "tests" ? "Fix-my-tests run" : kind === "models" ? "Model download" : "Agent run";
+  const nm = completionNameFor(name, "");
+  return {
+    title: what + (ok ? " finished" : " failed"),
+    body: nm + (ok ? " finished. Open GhostIDE to see the result." : " did not finish. Open GhostIDE to see what happened.")
+  };
+}
+function notifyRunDecision(o) {
+  if (!o || !o.enabled) return "off";
+  if (!o.worthIt) return "short";
+  return o.hasBridge ? "alert" : "legacy";
+}
+function completionAlertCall(native, payload) {
+  if (!native || !native.completionAlert)
+    return "no-bridge";
+  try {
+    return String(native.completionAlert(
+      payload.kind,
+      payload.name,
+      payload.ok
+    ) || "");
+  } catch (e) {
+    return "error";
+  }
+}
+try {
+  window.__ghostAlerts = {
+    ALERT_KINDS,
+    completionNameFor,
+    completionPayload,
+    completionWords,
+    notifyRunDecision,
+    completionAlertCall
+  };
+} catch (e) {
+}
 function notifyEnabled() {
   try {
     return localStorage.getItem("ghostide-notify") !== "0";
@@ -24113,11 +24221,32 @@ function notifyDone(title, body, startedAt) {
   } catch (e) {
   }
 }
-function refreshNotifyBtn() {
-  $("toolNotify").textContent = "Completion ping: " + (notifyEnabled() ? "on" : "off");
+function notifyRunDone(kind, name, ok, startedAt) {
+  const enabled = notifyEnabled();
+  const hasBridge = !!(window.GhostNative && window.GhostNative.completionAlert);
+  const decision = notifyRunDecision({
+    enabled,
+    worthIt: pingWorthIt(startedAt, Date.now(), enabled),
+    hasBridge
+  });
+  if (decision === "off" || decision === "short")
+    return;
+  const payload = completionPayload(kind, name, ok);
+  if (decision === "legacy") {
+    const w = completionWords(
+      payload.kind,
+      payload.name,
+      payload.ok
+    );
+    notifyDone(w.title, w.body, startedAt);
+    return;
+  }
+  playNotifySound();
+  if (document.hidden)
+    flashTitle(payload.ok ? "\u2713 Run finished" : "\u2717 Run failed");
+  completionAlertCall(window.GhostNative, payload);
 }
-$("toolNotify").onclick = () => {
-  const on = !notifyEnabled();
+function setNotifyEnabled(on) {
   try {
     localStorage.setItem(
       "ghostide-notify",
@@ -24128,7 +24257,21 @@ $("toolNotify").onclick = () => {
   if (on && "Notification" in window && Notification.permission === "default")
     Notification.requestPermission().catch(() => {
     });
+  refreshNotifyControls();
+}
+function refreshNotifyControls() {
   refreshNotifyBtn();
+  const on = notifyEnabled();
+  const p = $("setPing");
+  if (p) p.checked = on;
+  const b = $("setBgAlerts");
+  if (b) b.checked = on;
+}
+function refreshNotifyBtn() {
+  $("toolNotify").textContent = "Completion ping: " + (notifyEnabled() ? "on" : "off");
+}
+$("toolNotify").onclick = () => {
+  setNotifyEnabled(!notifyEnabled());
 };
 refreshNotifyBtn();
 window.__ghostCaptured = () => {

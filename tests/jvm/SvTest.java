@@ -98,6 +98,66 @@ public class SvTest {
                 Supervision.RUN_CHANNEL),
             "channels: approvals and runs are separate");
 
+        /* ---- v3.38.0: completion alerts ---- */
+        check("posted".equals(
+                Supervision.completionWord(false, true)),
+            "done: backgrounded and granted posts");
+        check("foreground".equals(
+                Supervision.completionWord(true, true)),
+            "done: foregrounded is suppressed as foreground");
+        check("denied".equals(
+                Supervision.completionWord(false, false)),
+            "done: denied permission is denied");
+        check("foreground".equals(
+                Supervision.completionWord(true, false)),
+            "done: foreground wins over denied");
+        check("agent".equals(
+                Supervision.completionKind("agent"))
+            && "plan".equals(
+                Supervision.completionKind("plan"))
+            && "tests".equals(
+                Supervision.completionKind("tests"))
+            && "models".equals(
+                Supervision.completionKind("models")),
+            "done: the four kinds pass the sanitizer");
+        check("".equals(Supervision.completionKind("chat"))
+            && "".equals(Supervision.completionKind(null))
+            && "".equals(Supervision.completionKind(
+                "agent; rm -rf")),
+            "done: unknown kinds sanitize to empty");
+        check("Agent run finished".equals(
+                Supervision.doneTitle("agent", true)),
+            "done: the agent success title");
+        check("Agent run failed".equals(
+                Supervision.doneTitle("agent", false)),
+            "done: the agent failure title");
+        check("Plan run finished".equals(
+                Supervision.doneTitle("plan", true)),
+            "done: the plan title");
+        check("Fix-my-tests run failed".equals(
+                Supervision.doneTitle("tests", false)),
+            "done: the tests failure title");
+        check(Supervision.doneBody("Fix the parser", true)
+                .equals("Fix the parser finished. Open "
+                    + "GhostIDE to see the result."),
+            "done: the success body is name plus outcome");
+        check(Supervision.doneBody("Fix the parser", false)
+                .startsWith("Fix the parser did not finish."),
+            "done: the failure body is name plus outcome");
+        check(Supervision.doneBody("Fix\nparser", true)
+                .startsWith("Fix parser finished."),
+            "done: the body carries the cleaned name only");
+        check(!Supervision.doneBody("Fix the parser", true)
+                .contains("function") &&
+            !Supervision.doneBody("Fix the parser", false)
+                .contains("Exception"),
+            "done: no code or error text in the body");
+        check(Supervision.DONE_ID_BASE > 2203
+            && Supervision.DONE_CHANNEL.equals(
+                "ghostide-jobs"),
+            "done: ids start above the fixed ids, channel "
+            + "is the existing job channel");
+
         System.out.println("SvTest: " + ok + " passed, "
             + fail + " failed");
         if (fail > 0) System.exit(1);

@@ -954,6 +954,11 @@ setTimeout(function () {
     </select></label>
   <label><input type="checkbox" id="setRepoMap"> Include repo map in chat (Ghost sees the whole project shape)</label>
   <label><input type="checkbox" id="setPing"> Completion ping when a long answer finishes</label>
+  <label><input type="checkbox" id="setBgAlerts"> Notify when runs and downloads finish in the background (Android)</label>
+  <div id="bgAlertsPermRow" class="hidden">
+    <span>Android notifications are off for GhostIDE, so background alerts can't be shown.</span>
+    <button id="bgAlertsPermBtn" type="button">Open Android notification settings</button>
+  </div>
     <label>Ping sound <select id="setSound">
       <option value="off">Off</option>
       <option value="soft">Soft (default)</option>

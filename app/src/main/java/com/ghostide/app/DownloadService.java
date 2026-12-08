@@ -204,6 +204,13 @@ public class DownloadService extends Service {
             : new Notification.Builder(this);
         Intent open = new Intent(this, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        /* v3.38.0: a tap lands on the models panel via
+           the completion one-shot (MainActivity notes
+           the extra, the page polls takeCompletionOpen)
+           - the same routing the run-completion
+           notifications use, not a second mechanism. */
+        open.putExtra(Supervision.EXTRA_COMPLETION,
+            "models");
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
         b.setContentIntent(PendingIntent.getActivity(this, 0, open, flags));

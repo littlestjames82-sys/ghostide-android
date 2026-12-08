@@ -16,6 +16,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.provider.Settings;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.StatFs;
@@ -50,6 +51,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * GhostIDE - standalone offline AI code editor for Android.
@@ -119,6 +121,21 @@ public class MainActivity extends Activity {
        empty when nothing is pending. */
     private static volatile String pendingShortcutTarget =
         "";
+    /* v3.38.0: background completion alerts. Same
+       one-shot pattern again: a completion
+       notification's tap (or a model-download
+       notification's tap, via DownloadService) leaves
+       the finished thing's kind here - "agent",
+       "plan", "tests" or "models" - and the page
+       polls takeCompletionOpen() to land the user on
+       it. Each completion posts under its own id from
+       Supervision.DONE_ID_BASE up, grouped, so a
+       burst of finishes bundles instead of replacing
+       one another. */
+    private static volatile String pendingCompletionOpen =
+        "";
+    private static final AtomicInteger completionIds =
+        new AtomicInteger(Supervision.DONE_ID_BASE);
     private final Handler uiHandler = new Handler();
     private Runnable downloadPoll;
 
@@ -162,6 +179,7 @@ public class MainActivity extends Activity {
         }
         noteApprovalIntent(getIntent());
         noteShortcutIntent(getIntent());
+        noteCompletionIntent(getIntent());
         handleShareIntent(getIntent());
         /* v3.37.0: the widget names the model from
            Models' own records; refresh it at boot so a
@@ -1131,6 +1149,7 @@ public class MainActivity extends Activity {
         setIntent(intent);
         noteApprovalIntent(intent);
         noteShortcutIntent(intent);
+        noteCompletionIntent(intent);
         handleShareIntent(intent);
     }
 
@@ -1158,6 +1177,36 @@ public class MainActivity extends Activity {
             approvalOpenRequested = true;
             intent.removeExtra(Supervision.EXTRA_APPROVAL);
         }
+    }
+
+    /* v3.38.0: the one POST_NOTIFICATIONS read every
+       notification path shares (the bridge's
+       notificationsGranted, the completion decision,
+       the legacy job ping). The API-level rule itself
+       lives in Supervision, JVM-pinned. */
+    private boolean notificationsGrantedNow() {
+        boolean granted = true;
+        if (Build.VERSION.SDK_INT >= 33) {
+            granted = checkSelfPermission(
+                "android.permission.POST_NOTIFICATIONS")
+                == PackageManager.PERMISSION_GRANTED;
+        }
+        return Supervision.permissionGranted(
+            Build.VERSION.SDK_INT, granted);
+    }
+
+    /* v3.38.0: note a completion notification's tap.
+       The extra carries only the finished thing's
+       kind, sanitized by Supervision; it is consumed
+       (removed) so a config-change relaunch cannot
+       replay the landing. */
+    private void noteCompletionIntent(Intent intent) {
+        if (intent == null) return;
+        String kind = Supervision.completionKind(
+            intent.getStringExtra(
+                Supervision.EXTRA_COMPLETION));
+        intent.removeExtra(Supervision.EXTRA_COMPLETION);
+        if (!kind.isEmpty()) pendingCompletionOpen = kind;
     }
 
     /* v3.37.0: note a home-screen shortcut / widget
@@ -1283,14 +1332,7 @@ public class MainActivity extends Activity {
 
         @android.webkit.JavascriptInterface
         public boolean notificationsGranted() {
-            boolean granted = true;
-            if (Build.VERSION.SDK_INT >= 33) {
-                granted = checkSelfPermission(
-                    "android.permission.POST_NOTIFICATIONS")
-                    == PackageManager.PERMISSION_GRANTED;
-            }
-            return Supervision.permissionGranted(
-                Build.VERSION.SDK_INT, granted);
+            return notificationsGrantedNow();
         }
 
         /**
@@ -1343,6 +1385,90 @@ public class MainActivity extends Activity {
             String was = pendingShortcutTarget;
             pendingShortcutTarget = "";
             return was == null ? "" : was;
+        }
+
+        /**
+         * v3.38.0: a run just finished. The page passes
+         * only the kind ("agent", "plan", "tests"), the
+         * run's name (the user's own task title or the
+         * project name) and the outcome - by
+         * construction nothing else can ride along, so
+         * no code or chat text can reach a lock screen.
+         * Returns the decision word: "posted" (the
+         * notification is up), "foreground" (the user
+         * is in the app; the finish is already on their
+         * screen, so nothing is posted) or "denied"
+         * (notifications are off for GhostIDE; the
+         * Settings row owns that conversation, so
+         * nothing is posted and no permission is
+         * requested from here). An unrecognized kind -
+         * including "models", whose notifications
+         * DownloadService owns - answers "unknown" and
+         * posts nothing.
+         */
+        @android.webkit.JavascriptInterface
+        public String completionAlert(final String kind,
+                final String name, final boolean ok) {
+            final String k = Supervision.completionKind(
+                kind);
+            if (k.isEmpty() || k.equals("models"))
+                return "unknown";
+            String word = Supervision.completionWord(
+                appForeground, notificationsGranted());
+            if (!"posted".equals(word)) return word;
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    postCompletionNotification(k, name, ok);
+                }
+            });
+            return "posted";
+        }
+
+        /**
+         * v3.38.0: the pending completion landing,
+         * once: the kind a completion (or model
+         * download) notification's tap asked to open -
+         * "agent", "plan", "tests" or "models" - or ""
+         * when none. Reading clears it.
+         */
+        @android.webkit.JavascriptInterface
+        public String takeCompletionOpen() {
+            String was = pendingCompletionOpen;
+            pendingCompletionOpen = "";
+            return was == null ? "" : was;
+        }
+
+        /**
+         * v3.38.0: open Android's per-app notification
+         * settings for GhostIDE, from the Settings
+         * row that reports the denied state. Falls
+         * back to the app-details screen where the
+         * notification screen does not exist.
+         */
+        @android.webkit.JavascriptInterface
+        public void openNotificationSettings() {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        Intent i = new Intent(
+                            Settings
+                              .ACTION_APP_NOTIFICATION_SETTINGS);
+                        i.putExtra(
+                            Settings.EXTRA_APP_PACKAGE,
+                            getPackageName());
+                        startActivity(i);
+                    } catch (Exception e) {
+                        try {
+                            Intent i = new Intent(
+                                Settings
+                                  .ACTION_APPLICATION_DETAILS_SETTINGS);
+                            i.setData(Uri.parse("package:"
+                                + getPackageName()));
+                            startActivity(i);
+                        } catch (Exception ignored) {}
+                    }
+                }
+            });
         }
 
         /**
@@ -1561,21 +1687,24 @@ public class MainActivity extends Activity {
 
     private void postJobNotification(String title, String body) {
         try {
-            if (Build.VERSION.SDK_INT >= 33
-                    && checkSelfPermission(
-                        "android.permission.POST_NOTIFICATIONS")
-                        != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{
-                    "android.permission.POST_NOTIFICATIONS"}, 9041);
-                return;
-            }
+            /* v3.38.0: the user looking at the app does
+               not need a system notification about what
+               is finishing on their screen (the ping
+               sound already fired in the page), and a
+               denied permission is no longer requested
+               from here - a completion is the wrong
+               moment for a system dialog; the Settings
+               background-alerts row reports the state
+               and opens the system screen instead. */
+            if (appForeground) return;
+            if (!notificationsGrantedNow()) return;
             NotificationManager nm = (NotificationManager)
                 getSystemService(NOTIFICATION_SERVICE);
             if (nm == null) return;
-            String channel = "ghostide-jobs";
+            String channel = Supervision.DONE_CHANNEL;
             if (nm.getNotificationChannel(channel) == null) {
                 NotificationChannel ch = new NotificationChannel(
-                    channel, "GhostIDE job completions",
+                    channel, Supervision.DONE_CHANNEL_NAME,
                     NotificationManager.IMPORTANCE_DEFAULT);
                 nm.createNotificationChannel(ch);
             }
@@ -1632,6 +1761,54 @@ public class MainActivity extends Activity {
                 .setContentIntent(pi)
                 .build();
             nm.notify(Supervision.APPROVAL_ID, n);
+        } catch (Exception ignored) {}
+    }
+
+    /* v3.38.0: the completion notification. Title and
+       body come from Supervision (kind + run name +
+       outcome, nothing else). Each completion posts
+       under its own id, grouped, so back-to-back
+       finishes bundle in the shade instead of the
+       second erasing the first; tapping one opens
+       the app with the completion extra set, which
+       the page turns into a landing on the finished
+       thing (takeCompletionOpen). */
+    private void postCompletionNotification(String kind,
+            String name, boolean ok) {
+        try {
+            NotificationManager nm = (NotificationManager)
+                getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (nm.getNotificationChannel(
+                    Supervision.DONE_CHANNEL) == null) {
+                NotificationChannel ch =
+                    new NotificationChannel(
+                        Supervision.DONE_CHANNEL,
+                        Supervision.DONE_CHANNEL_NAME,
+                        NotificationManager.IMPORTANCE_DEFAULT);
+                nm.createNotificationChannel(ch);
+            }
+            int id = completionIds.getAndIncrement();
+            Intent open = new Intent(this, MainActivity.class);
+            open.putExtra(Supervision.EXTRA_COMPLETION,
+                kind);
+            PendingIntent pi = PendingIntent.getActivity(
+                this, id, open,
+                PendingIntent.FLAG_UPDATE_CURRENT
+                    | PendingIntent.FLAG_IMMUTABLE);
+            Notification n = new Notification.Builder(
+                    this, Supervision.DONE_CHANNEL)
+                .setSmallIcon(
+                    android.R.drawable.stat_notify_chat)
+                .setContentTitle(
+                    Supervision.doneTitle(kind, ok))
+                .setContentText(
+                    Supervision.doneBody(name, ok))
+                .setGroup(Supervision.DONE_GROUP)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build();
+            nm.notify(id, n);
         } catch (Exception ignored) {}
     }
 
