@@ -8566,60 +8566,108 @@ async function loadFiles() {
   const r = await fetch("/api/files");
   const d = await r.json();
   watchObserve(d.files || []);
+  await ensureRoots();
+  const lists = [{
+    root: rootById("primary"),
+    files: d.files || []
+  }];
+  for (const root of rootsState) {
+    if (root.primary) continue;
+    let files = [];
+    try {
+      const rr = await fetch("/api/files?root=" + encodeURIComponent(root.id));
+      const dd = await rr.json();
+      files = dd.files || [];
+    } catch (e) {
+      files = [];
+    }
+    lists.push({ root, files });
+  }
+  renderFileTree(lists);
+  refreshGit();
+}
+function renderFileTree(lists) {
   const tree = $("fileTree");
   tree.innerHTML = "";
-  for (const f of treeOrder(d.files)) {
-    if (fileFilterText) {
-      if (f.type !== "file") continue;
-      if (!f.path.toLowerCase().includes(fileFilterText)) continue;
-    } else if (isHiddenByCollapse(f.path)) continue;
-    const row = document.createElement("div");
-    row.className = "fileRow";
-    const el = document.createElement("div");
-    const depth = f.path.split("/").length - 1;
-    el.style.paddingLeft = 6 + depth * 14 + "px";
-    el.className = f.type;
-    const baseName = f.path.split("/").pop();
-    if (f.type === "dir") {
-      const closed = collapsedDirs.has(f.path);
-      const kids = (d.files || []).filter((x) => x.type === "file" && x.path.startsWith(f.path + "/")).length;
-      el.textContent = (closed ? "\u25B8 \u{1F4C1} " : "\u25BE \u{1F4C2} ") + baseName + (kids ? " (" + kids + ")" : "");
-      el.onclick = () => {
-        if (closed) collapsedDirs.delete(f.path);
-        else collapsedDirs.add(f.path);
-        saveCollapsed();
+  const grouped = lists.length > 1;
+  for (const { root, files } of lists) {
+    const rid = root ? root.id : "primary";
+    if (grouped) {
+      const hrow = document.createElement("div");
+      hrow.className = "fileRow";
+      const hel = document.createElement("div");
+      hel.className = "rootHead";
+      const closedRoot = collapsedRoots.has(rid);
+      hel.textContent = (closedRoot ? "\u25B8 " : "\u25BE ") + "\u{1F4C2} " + (root ? root.name : rid) + (root && root.primary ? " \xB7 primary root" : "") + (root && root.missing ? " \xB7 folder missing" : "");
+      hel.title = root ? root.path || "" : "";
+      hel.onclick = () => {
+        if (closedRoot) collapsedRoots.delete(rid);
+        else collapsedRoots.add(rid);
         loadFiles();
       };
-    } else {
-      el.textContent = fileIcon(f.path) + " " + baseName;
-      if (watchChanged.has(f.path))
-        el.textContent += " \u25CF";
-      if (gitDirtyPaths.has(f.path))
-        el.textContent += " \u25C6";
-      if (f.path === currentFile) el.classList.add("active");
-      el.onclick = () => openFile(f.path);
+      hrow.appendChild(hel);
+      tree.appendChild(hrow);
+      if (closedRoot && !fileFilterText) continue;
     }
-    const menu = document.createElement("button");
-    menu.className = "fileMenuBtn";
-    menu.textContent = "\u22EF";
-    menu.title = "Rename or delete";
-    menu.setAttribute(
-      "aria-label",
-      "File options for " + f.path
-    );
-    menu.onclick = (e) => {
-      e.stopPropagation();
-      showFileMenu(f, e);
-    };
-    el.oncontextmenu = (e) => {
-      e.preventDefault();
-      showFileMenu(f, e);
-    };
-    row.appendChild(el);
-    row.appendChild(menu);
-    tree.appendChild(row);
+    for (const raw of treeOrder(files)) {
+      const f = rid === "primary" ? raw : Object.assign(
+        {},
+        raw,
+        { path: mrQualify(rid, raw.path) }
+      );
+      if (fileFilterText) {
+        if (f.type !== "file") continue;
+        if (!f.path.toLowerCase().includes(fileFilterText)) continue;
+      } else if (isHiddenByCollapse(f.path)) continue;
+      const row = document.createElement("div");
+      row.className = "fileRow";
+      const el = document.createElement("div");
+      const depth = pathParts(f.path).rel.split("/").length - 1;
+      el.style.paddingLeft = 6 + depth * 14 + "px";
+      el.className = f.type;
+      const baseName = f.path.split("/").pop();
+      if (f.type === "dir") {
+        const closed = collapsedDirs.has(f.path);
+        const kids = files.filter((x) => x.type === "file" && (rid === "primary" ? x.path : mrQualify(rid, x.path)).startsWith(
+          f.path + "/"
+        )).length;
+        el.textContent = (closed ? "\u25B8 \u{1F4C1} " : "\u25BE \u{1F4C2} ") + baseName + (kids ? " (" + kids + ")" : "");
+        el.onclick = () => {
+          if (closed) collapsedDirs.delete(f.path);
+          else collapsedDirs.add(f.path);
+          saveCollapsed();
+          loadFiles();
+        };
+      } else {
+        el.textContent = fileIcon(f.path) + " " + baseName;
+        if (watchChanged.has(f.path))
+          el.textContent += " \u25CF";
+        if (gitDirtyPaths.has(f.path))
+          el.textContent += " \u25C6";
+        if (f.path === currentFile) el.classList.add("active");
+        el.onclick = () => openFile(f.path);
+      }
+      const menu = document.createElement("button");
+      menu.className = "fileMenuBtn";
+      menu.textContent = "\u22EF";
+      menu.title = "Rename or delete";
+      menu.setAttribute(
+        "aria-label",
+        "File options for " + f.path
+      );
+      menu.onclick = (e) => {
+        e.stopPropagation();
+        showFileMenu(f, e);
+      };
+      el.oncontextmenu = (e) => {
+        e.preventDefault();
+        showFileMenu(f, e);
+      };
+      row.appendChild(el);
+      row.appendChild(menu);
+      tree.appendChild(row);
+    }
   }
-  refreshGit();
 }
 var menuTarget = null;
 function showFileMenu(f, e) {
@@ -8639,12 +8687,17 @@ $("menuRename").onclick = async () => {
   $("fileMenu").classList.add("hidden");
   if (!menuTarget) return;
   if (menuTarget.path === splitFile) closeSplit();
-  const to = prompt("Rename / move to:", menuTarget.path);
-  if (!to || to === menuTarget.path) return;
+  const parts = pathParts(menuTarget.path);
+  const toRel = prompt(
+    "Rename / move to (within the " + (parts.qualified ? "\u201C" + (rootById(parts.root) || {}).name + "\u201D root" : "primary root") + "):",
+    parts.rel
+  );
+  if (!toRel || toRel === parts.rel) return;
+  const to = mrQualify(parts.root, toRel);
   const r = await fetch("/api/file/rename", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ from: menuTarget.path, to })
+    body: JSON.stringify(parts.qualified ? { from: parts.rel, to: toRel, root: parts.root } : { from: menuTarget.path, to })
   });
   const d = await r.json();
   if (d.error) {
@@ -8680,10 +8733,11 @@ $("menuDelete").onclick = async () => {
   if (menuTarget.path === splitFile) closeSplit();
   const what = menuTarget.type === "dir" ? "folder and everything in it" : "file";
   if (!confirm("Delete this " + what + "?\n" + menuTarget.path)) return;
+  const delParts = pathParts(menuTarget.path);
   const r = await fetch("/api/file/delete", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path: menuTarget.path })
+    body: JSON.stringify(delParts.qualified ? { path: delParts.rel, root: delParts.root } : { path: menuTarget.path })
   });
   const d = await r.json();
   if (d.error) {
@@ -8874,7 +8928,7 @@ async function openFile(path, skipGuard) {
     openMegaViewer(path, mst.total);
     return;
   }
-  const r = await fetch("/api/file?path=" + encodeURIComponent(path));
+  const r = await fetch(fileGetUrl(path));
   const d = await r.json();
   if (d.error) {
     alert(d.error);
@@ -8898,7 +8952,7 @@ async function openFile(path, skipGuard) {
 var megaView = null;
 async function megaStat(path) {
   try {
-    const r = await fetch("/api/file/chunk?path=" + encodeURIComponent(path) + "&offset=0&length=0");
+    const r = await fetch(fileChunkUrl(path, 0, 0));
     const d = await r.json();
     return d && !d.error && typeof d.total === "number" ? d : null;
   } catch (e) {
@@ -8910,7 +8964,11 @@ async function megaLoad(offset, pushHistory) {
   const path = megaView.path;
   let d;
   try {
-    const r = await fetch("/api/file/chunk?path=" + encodeURIComponent(path) + "&offset=" + offset + "&length=" + MEGA_CHUNK_SIZE);
+    const r = await fetch(fileChunkUrl(
+      path,
+      offset,
+      MEGA_CHUNK_SIZE
+    ));
     d = await r.json();
   } catch (e) {
     d = { error: "chunk read failed" };
@@ -9230,6 +9288,7 @@ function applyDiagnostics() {
 }
 async function lspOpenFile(path, content) {
   if (wsRemote) return;
+  if (isQualifiedPath(path)) return;
   if (!lspEnabled() || !lspLangFor(path) || lspOpenPaths.has(path)) return;
   if (content != null && !lspAllowedForLength(content.length)) return;
   lspOpenPaths.add(path);
@@ -9486,10 +9545,15 @@ async function saveFile() {
     }
   }
   if (await pairGuardSave()) return;
+  const saveParts = pathParts(currentFile);
   await fetch("/api/file", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+    body: JSON.stringify(saveParts.qualified ? {
+      path: saveParts.rel,
+      content: view.state.doc.toString(),
+      root: saveParts.root
+    } : {
       path: currentFile,
       content: view.state.doc.toString()
     })
@@ -9507,9 +9571,9 @@ async function saveFile() {
   setSaveState("saved \u2713 " + (/* @__PURE__ */ new Date()).toLocaleTimeString());
   refreshDiagnostics();
   if (settings.formatOnSave) {
-    const d = await postJson("/api/format", { path: currentFile });
+    const d = saveParts.qualified ? { formatted: false } : await postJson("/api/format", { path: currentFile });
     if (d.formatted) {
-      const r = await fetch("/api/file?path=" + encodeURIComponent(currentFile));
+      const r = await fetch(fileGetUrl(currentFile));
       const fd = await r.json();
       if (!fd.error && fd.content !== view.state.doc.toString()) {
         const pos = Math.min(
@@ -9561,10 +9625,11 @@ async function saveFile() {
         await fetch("/api/file", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            path: currentFile,
-            content: res.text
-          })
+          body: JSON.stringify(saveParts.qualified ? {
+            path: saveParts.rel,
+            content: res.text,
+            root: saveParts.root
+          } : { path: currentFile, content: res.text })
         });
         dirty = false;
         tabDirty.set(currentFile, false);
@@ -14273,6 +14338,10 @@ async function refreshGit() {
   refreshGhRemote();
   const box = $("gitChanges");
   if (!box) return;
+  const scopeEl = $("gitRootScope");
+  if (scopeEl) {
+    scopeEl.textContent = extraRootIds().length ? "Scope: primary root \u201C" + primaryRootName() + "\u201D only - git, run, agent, checkpoints and backups do not cover the other roots." : "";
+  }
   if (wsRemote) {
     $("gitBranch").textContent = SSH_REFUSAL;
     $("gitLog").textContent = "";
@@ -14316,9 +14385,9 @@ async function refreshGit() {
     gitDirtyPaths.clear();
     for (const c of d.changes || [])
       if (c.path) gitDirtyPaths.add(c.path);
-    const scopeEl = $("gitScopeLine");
-    if (scopeEl)
-      scopeEl.textContent = d.scope_line ? "Last Scope: " + d.scope_line : "";
+    const scopeEl2 = $("gitScopeLine");
+    if (scopeEl2)
+      scopeEl2.textContent = d.scope_line ? "Last Scope: " + d.scope_line : "";
     const msEl = $("gitMergeState");
     if (msEl) {
       const msNames = {
@@ -15923,12 +15992,238 @@ try {
 var wsRecents = JSON.parse(
   localStorage.getItem("ghostide-recent-workspaces") || "[]"
 );
+var MR_ID_RE = /^r[2-9][0-9]*$/;
+var MR_SEP = "::";
+function mrQualify(rootId, rel) {
+  if (!rootId || rootId === "primary") return rel;
+  return rootId + MR_SEP + rel;
+}
+function mrSplit(path, extraIds) {
+  if (typeof path === "string") {
+    const i = path.indexOf(MR_SEP);
+    if (i > 0) {
+      const id = path.slice(0, i);
+      if (MR_ID_RE.test(id) && extraIds && extraIds.indexOf(id) >= 0)
+        return {
+          root: id,
+          rel: path.slice(i + MR_SEP.length),
+          qualified: true
+        };
+    }
+  }
+  return { root: "primary", rel: path, qualified: false };
+}
+function mrGroupMatches(matches) {
+  const groups = [];
+  const byRoot = /* @__PURE__ */ new Map();
+  for (const m of matches || []) {
+    const rid = m.root || "primary";
+    if (!byRoot.has(rid)) {
+      const g = {
+        root: rid,
+        rootName: m.rootName || null,
+        matches: []
+      };
+      byRoot.set(rid, g);
+      groups.push(g);
+    }
+    byRoot.get(rid).matches.push(m);
+  }
+  return groups;
+}
+try {
+  window.__ghostMultiRoot = {
+    MR_ID_RE,
+    MR_SEP,
+    mrQualify,
+    mrSplit,
+    mrGroupMatches
+  };
+} catch (e) {
+}
+var rootsState = [];
+var rootsLoaded = false;
+var collapsedRoots = /* @__PURE__ */ new Set();
+function extraRootIds() {
+  return rootsState.filter((r) => !r.primary).map((r) => r.id);
+}
+function rootById(id) {
+  return rootsState.find((r) => r.id === id) || null;
+}
+function primaryRootName() {
+  const p = rootById("primary");
+  return p ? p.name : "primary root";
+}
+function pathParts(path) {
+  return mrSplit(path, extraRootIds());
+}
+function isQualifiedPath(path) {
+  return pathParts(path).qualified;
+}
+function applyRoots(list) {
+  if (!Array.isArray(list)) return;
+  rootsState = list;
+  rootsLoaded = true;
+}
+async function ensureRoots() {
+  if (rootsLoaded) return;
+  try {
+    const r = await fetch("/api/workspace");
+    const d = await r.json();
+    if (d.roots) applyRoots(d.roots);
+    else rootsLoaded = true;
+  } catch (e) {
+    rootsLoaded = true;
+  }
+}
+function fileGetUrl(path) {
+  const p = pathParts(path);
+  let u = "/api/file?path=" + encodeURIComponent(p.rel);
+  if (p.qualified)
+    u += "&root=" + encodeURIComponent(p.root);
+  return u;
+}
+function fileChunkUrl(path, offset, length) {
+  const p = pathParts(path);
+  let u = "/api/file/chunk?path=" + encodeURIComponent(p.rel) + "&offset=" + offset + "&length=" + length;
+  if (p.qualified)
+    u += "&root=" + encodeURIComponent(p.root);
+  return u;
+}
+function openRootsPanel() {
+  renderRootsPanel();
+  $("rootsPanel").classList.remove("hidden");
+}
+function closeRootsPanel() {
+  $("rootsPanel").classList.add("hidden");
+}
+function rootsShowError(msg) {
+  const e = $("rootsError");
+  if (!msg) {
+    e.classList.add("hidden");
+    e.textContent = "";
+    return;
+  }
+  e.textContent = msg;
+  e.classList.remove("hidden");
+}
+function renderRootsPanel() {
+  const list = $("rootsList");
+  while (list.firstChild) list.removeChild(list.firstChild);
+  const onPhone = !!wsRemote || (rootById("primary") || {}).path === "on-device";
+  $("rootPathRow").classList.toggle("hidden", onPhone);
+  $("rootPhoneNote").classList.toggle("hidden", !onPhone);
+  for (const root of rootsState) {
+    const row = document.createElement("div");
+    row.className = "rootRow";
+    const head = document.createElement("div");
+    head.textContent = "\u{1F4C2} " + root.name + (root.primary ? " \xB7 primary root" : "") + (root.missing ? " \xB7 folder missing" : "");
+    row.appendChild(head);
+    const sub = document.createElement("div");
+    sub.className = "dim";
+    sub.textContent = root.path || "";
+    row.appendChild(sub);
+    if (!root.primary) {
+      const acts = document.createElement("div");
+      acts.className = "row";
+      const nf = document.createElement("button");
+      nf.textContent = "New file\u2026";
+      nf.setAttribute(
+        "aria-label",
+        "New file in root " + root.name
+      );
+      nf.onclick = () => rootsNewFile(root);
+      acts.appendChild(nf);
+      const rm = document.createElement("button");
+      rm.textContent = "Remove root";
+      rm.setAttribute(
+        "aria-label",
+        "Remove root " + root.name
+      );
+      rm.onclick = () => rootsRemove(root);
+      acts.appendChild(rm);
+      row.appendChild(acts);
+    }
+    list.appendChild(row);
+  }
+  if (!rootsState.length) {
+    const d = document.createElement("div");
+    d.className = "dim";
+    d.textContent = "Roots unavailable in this workspace.";
+    list.appendChild(d);
+  }
+}
+async function rootsNewFile(root) {
+  const name = prompt(
+    "New file in \u201C" + root.name + "\u201D (folders are created as needed):",
+    "notes.txt"
+  );
+  if (!name) return;
+  const d = await postJson(
+    "/api/file",
+    { path: name, content: "", root: root.id }
+  );
+  if (d.error) {
+    rootsShowError(d.error);
+    return;
+  }
+  rootsShowError("");
+  await loadFiles();
+  openFile(mrQualify(root.id, name));
+}
+async function rootsRemove(root) {
+  if (!confirm("Remove the \u201C" + root.name + "\u201D root?\nThe folder and its files are NOT deleted - the workspace just stops showing this root."))
+    return;
+  for (const p of tabOrder.slice()) {
+    if (pathParts(p).root === root.id) closeTab(p);
+  }
+  if (tabOrder.some((p) => pathParts(p).root === root.id)) {
+    rootsShowError("Close that root's open files first.");
+    return;
+  }
+  const d = await postJson(
+    "/api/workspace",
+    { rootsAction: "remove", id: root.id }
+  );
+  if (d.error) {
+    rootsShowError(d.error);
+    return;
+  }
+  rootsShowError("");
+  if (d.roots) applyRoots(d.roots);
+  renderRootsPanel();
+  loadFiles();
+}
+$("rootsClose").onclick = closeRootsPanel;
+$("rootsDoneBtn").onclick = closeRootsPanel;
+$("rootAddBtn").onclick = async () => {
+  const name = $("rootName").value.trim();
+  const onPhone = (rootById("primary") || {}).path === "on-device";
+  const body = { rootsAction: "add", name };
+  if (!onPhone) body.path = $("rootPath").value.trim();
+  const d = await postJson("/api/workspace", body);
+  if (d.error) {
+    rootsShowError(d.error);
+    return;
+  }
+  rootsShowError("");
+  $("rootName").value = "";
+  $("rootPath").value = "";
+  if (d.roots) applyRoots(d.roots);
+  renderRootsPanel();
+  loadFiles();
+};
 var wsRemote = false;
 var wsRemoteInfo = null;
 async function refreshWsLabel() {
   try {
     const r = await fetch("/api/workspace");
     const d = await r.json();
+    if (d.roots) applyRoots(d.roots);
+    else if (d.remote) {
+      rootsState = [];
+      rootsLoaded = true;
+    }
     $("wsPath").textContent = "\u{1F4C2} " + (d.workspace || "");
     $("wsPath").title = d.workspace || "";
     wsRemote = !!d.remote;
@@ -15970,6 +16265,15 @@ $("wsBtn").onclick = async () => {
     openSshPanel(isSshLabel(cur) ? cur : null);
   };
   m.appendChild(sshBtn);
+  if (!wsRemote) {
+    const rootsBtn = document.createElement("button");
+    rootsBtn.textContent = "Workspace roots\u2026";
+    rootsBtn.onclick = () => {
+      m.classList.add("hidden");
+      openRootsPanel();
+    };
+    m.appendChild(rootsBtn);
+  }
   if (wsRemote) {
     const disc = document.createElement("button");
     disc.textContent = "Disconnect SSH";
@@ -16021,6 +16325,9 @@ async function switchWorkspace(p, quiet) {
   return true;
 }
 function finishWorkspaceSwitch(label) {
+  rootsState = [];
+  rootsLoaded = false;
+  collapsedRoots.clear();
   wsRecents = [
     label,
     ...wsRecents.filter((x) => x !== label)
@@ -16775,12 +17082,13 @@ var astMatches = [];
 function astUpdateLangNote() {
   const el = $("findAstLang");
   if (!el) return;
+  const rootNote = extraRootIds().length ? " Project scope covers the primary root (\u201C" + primaryRootName() + "\u201D) only." : "";
   if (!currentFile) {
-    el.textContent = "Structural search parses with the real Lezer grammars: JavaScript / TypeScript and Python. Open a file, or search the whole project.";
+    el.textContent = "Structural search parses with the real Lezer grammars: JavaScript / TypeScript and Python. Open a file, or search the whole project." + rootNote;
     return;
   }
   const info = astLangForPath(currentFile);
-  el.textContent = info.ok ? "Structural: this file is " + info.label + " - the pattern is parsed as " + info.label + " and matched against the parse tree (comments and strings never match)." : "Structural search is not available for " + info.label + " yet - this file is skipped; project scope still searches JS/TS and Python files.";
+  el.textContent = (info.ok ? "Structural: this file is " + info.label + " - the pattern is parsed as " + info.label + " and matched against the parse tree (comments and strings never match)." : "Structural search is not available for " + info.label + " yet - this file is skipped; project scope still searches JS/TS and Python files.") + rootNote;
 }
 async function astCollectFiles(scope) {
   if (scope === "current") {
@@ -17022,30 +17330,34 @@ $("findGo").onclick = async () => {
   const box = $("findResults");
   if (!q) return;
   box.textContent = "searching\u2026";
+  const multi = extraRootIds().length > 0;
   const d = await postJson(
     "/api/search",
-    Object.assign({ query: q }, findOpts())
+    Object.assign(
+      { query: q },
+      findOpts(),
+      multi ? { roots: "all" } : {}
+    )
   );
   if (d.error) {
     box.textContent = d.error;
     return;
   }
-  findMatches = d.matches || [];
+  findMatches = (d.matches || []).map((m) => m.root && m.root !== "primary" ? Object.assign(
+    {},
+    m,
+    { path: mrQualify(m.root, m.path) }
+  ) : m);
   findIdx = -1;
   box.innerHTML = "";
-  if (!d.matches.length) {
+  if (!findMatches.length) {
     box.textContent = "No matches.";
     return;
   }
-  const byFile = /* @__PURE__ */ new Map();
-  for (const m of d.matches) {
-    if (!byFile.has(m.path)) byFile.set(m.path, []);
-    byFile.get(m.path).push(m);
-  }
-  for (const [path, ms] of byFile) {
+  const renderFileGroup = (path, ms) => {
     const head = document.createElement("div");
     head.className = "findRow";
-    head.textContent = "\u{1F4C4} " + path + " (" + ms.length + ")";
+    head.textContent = "\u{1F4C4} " + pathParts(path).rel + " (" + ms.length + ")";
     head.onclick = () => openFile(path);
     box.appendChild(head);
     for (const m of ms) {
@@ -17059,6 +17371,30 @@ $("findGo").onclick = async () => {
       };
       box.appendChild(row);
     }
+  };
+  if (multi) {
+    for (const g of mrGroupMatches(findMatches)) {
+      const rh = document.createElement("div");
+      rh.className = "findRow rootGroup";
+      const rt = rootById(g.root);
+      rh.textContent = "\u{1F4C2} " + (g.rootName || (rt ? rt.name : g.root)) + (g.root === "primary" ? " \xB7 primary root" : "");
+      box.appendChild(rh);
+      const byFile = /* @__PURE__ */ new Map();
+      for (const m of g.matches) {
+        if (!byFile.has(m.path)) byFile.set(m.path, []);
+        byFile.get(m.path).push(m);
+      }
+      for (const [path, ms] of byFile)
+        renderFileGroup(path, ms);
+    }
+  } else {
+    const byFile = /* @__PURE__ */ new Map();
+    for (const m of findMatches) {
+      if (!byFile.has(m.path)) byFile.set(m.path, []);
+      byFile.get(m.path).push(m);
+    }
+    for (const [path, ms] of byFile)
+      renderFileGroup(path, ms);
   }
   if (d.truncated) {
     const n = document.createElement("div");
@@ -27330,6 +27666,8 @@ async function runAgent(task, opts) {
   );
   if (treeCkpt && treeCkpt.skipped)
     addMsg("SYSTEM", "\u{1F333} " + treeChkptSkippedNote(treeCkpt) + " - this run has no tree checkpoint.");
+  if (extraRootIds().length)
+    addMsg("SYSTEM", "\u{1F5C2} This run works on the primary root (\u201C" + primaryRootName() + "\u201D) only - the other roots in this workspace are not read or changed by the agent.");
   const runOriginals = {};
   const runSkipped = [];
   const runApprovals = [];
@@ -28448,6 +28786,8 @@ async function runPlan(task) {
   );
   if (planTreeCkpt && planTreeCkpt.skipped)
     addMsg("SYSTEM", "\u{1F333} " + treeChkptSkippedNote(planTreeCkpt) + " - this run has no tree checkpoint.");
+  if (extraRootIds().length)
+    addMsg("SYSTEM", "\u{1F5C2} This run works on the primary root (\u201C" + primaryRootName() + "\u201D) only - the other roots in this workspace are not read or changed by the agent.");
   let planPath = "";
   let todos = [];
   addMsg("YOU", "\u{1F4DD} Plan: " + task);
@@ -32330,7 +32670,8 @@ var A11Y_PANELS = [
   "utilsPanel",
   "releasePanel",
   "sshPanel",
-  "tmPanel"
+  "tmPanel",
+  "rootsPanel"
 ];
 var A11Y_ROW_CLASSES = [
   "findRow",

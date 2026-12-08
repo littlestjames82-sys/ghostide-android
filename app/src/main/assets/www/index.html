@@ -81,6 +81,7 @@ setTimeout(function () {
     <div id="fileTree"></div>
     <div id="gitPanel">
       <div class="panel-head"><span id="gitHeadTxt">GIT</span> <span id="gitBranch" class="tag"></span> <button id="gitCopyStatus" aria-label="Copy git status summary" title="Copy a one-line status summary (branch, distance, change count)">📋</button></div>
+      <div id="gitRootScope" class="dim"></div>
       <div id="gitChanges" class="dim">checking…</div>
       <div id="gitMergeState" class="dim"></div>
       <div class="git-remote">
@@ -482,6 +483,21 @@ setTimeout(function () {
     <button id="sshCancelBtn">Cancel</button>
   </div>
   <p class="hint">Remote folders support browsing, opening, editing and saving files. Run, git, the agent, search and language features stay local-only for now. Saves go straight to the server with no locking - last writer wins.</p>
+</div>
+<div id="rootsPanel" class="hidden" role="dialog" aria-label="Workspace roots">
+  <div class="panel-head"><h3>🗂 Workspace roots</h3><button id="rootsClose" aria-label="Close workspace roots">✕</button></div>
+  <p class="hint">A workspace has one <b>primary root</b> plus extra roots. The file tree, the editor and Find (text search) work across every root. Git, run, the agent, checkpoints, backups, preview and language features work on the <b>primary root only</b> - their panels say so whenever extra roots exist.</p>
+  <div id="rootsList"></div>
+  <h4>Add a root</h4>
+  <label>Name <input id="rootName" aria-label="Name for the new root" type="text" placeholder="e.g. Docs"></label>
+  <label id="rootPathRow">Folder <input id="rootPath" aria-label="Folder for the new root" type="text" placeholder="/path/to/folder"></label>
+  <p class="hint" id="rootPhoneNote">On the phone, a new root is a fresh folder created inside the app's own storage - no path needed. Files get there by creating them here or by the app's Import.</p>
+  <p id="rootsError" class="hidden" role="alert"></p>
+  <div class="row" style="display:flex;gap:8px">
+    <button id="rootAddBtn">Add root</button>
+    <button id="rootsDoneBtn">Done</button>
+  </div>
+  <p class="hint">Removing a root only unregisters it - the folder and its files are never deleted. A root may not be the primary folder, inside it, or contain it.</p>
 </div>
 <div id="findPanel" class="hidden">
   <h3 id="findTitle">Find in project</h3>

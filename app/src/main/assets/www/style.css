@@ -150,6 +150,12 @@ main { flex: 1; display: flex; min-height: 0; }
 #fileTree .dir { color: var(--ink-dim); }
 .fileRow { display: flex; align-items: center; }
 .fileRow > div { flex: 1; min-width: 0; overflow: hidden; }
+/* v3.62.0: multi-root tree group headers + roots panel */
+.rootHead { font-weight: 600; padding: 4px 6px; cursor: pointer;
+  color: var(--ink-soft); white-space: nowrap; text-overflow: ellipsis; }
+.rootRow { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.rootRow .row { display: flex; gap: 8px; margin-top: 4px; }
+.findRow.rootGroup { font-weight: 600; cursor: default; }
 .fileMenuBtn {
   background: none; color: var(--ink-dim); font-size: 17px; line-height: 1;
   padding: 3px 7px; border-radius: 4px;

@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.61.0";
+    static final String VERSION = "3.62.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -66,6 +66,9 @@ public final class IdeServer {
     private final Context ctx;
     private final LlamaBrain brain;
     private final File workspace;
+    // v3.62.0: the app-private files dir (the roots
+    // registry + the extra-root folders live here).
+    private final File filesDir;
     // v3.51.0: SSH remote workspace session (SshRemote);
     // non-null means the file APIs proxy to SFTP and
     // every other API refuses honestly. Disconnect (or
@@ -568,6 +571,7 @@ public final class IdeServer {
         this.modelName = modelName;
         this.workspace = new File(this.ctx.getFilesDir(), "workspace");
         this.workspace.mkdirs();
+        this.filesDir = this.ctx.getFilesDir();
         this.backupService = new BackupService(
             this.workspace, new BackupService.JsonSink() {
                 @Override public void send(OutputStream out,
@@ -1817,8 +1821,18 @@ public final class IdeServer {
                 }
                 return;
             }
+            // v3.62.0: ?root=<id> lists that root's tree;
+            // absent, the primary workspace's, as always.
+            File listBase;
+            try {
+                listBase = rootBase(queryParam(query, "root"));
+            } catch (Exception e) {
+                sendJson(out, 400, "{\"error\":"
+                    + Json.quote(msg(e)) + "}");
+                return;
+            }
             List<String> entries = new ArrayList<>();
-            walk(workspace, workspace, entries);
+            walk(listBase, listBase, entries);
             Collections.sort(entries);
             StringBuilder b = new StringBuilder("{\"files\":[");
             for (int i = 0; i < entries.size(); i++) {
@@ -1834,7 +1848,7 @@ public final class IdeServer {
                     // browser, mirroring desktop.
                     // E16 (v2.45): mtime powers the watch
                     // feed - changes made outside the IDE.
-                    File fe = new File(workspace, p);
+                    File fe = new File(listBase, p);
                     b.append(",\"size\":").append(fe.length())
                      .append(",\"mtime\":")
                      .append(fe.lastModified());
@@ -1931,7 +1945,9 @@ public final class IdeServer {
                 return;
             }
             try {
-                File f = safe(rel);
+                // v3.62.0: ?root=<id> reads from that root.
+                File f = safeIn(
+                    rootBase(queryParam(query, "root")), rel);
                 sendJson(out, "{\"path\":" + Json.quote(rel) + ",\"content\":"
                     + Json.quote(readFile(f)) + "}");
             } catch (Exception e) {
@@ -1963,7 +1979,9 @@ public final class IdeServer {
                         rrel, offset, length));
                     return;
                 }
-                File f = safe(rel);
+                // v3.62.0: ?root=<id> chunks from that root.
+                File f = safeIn(
+                    rootBase(queryParam(query, "root")), rel);
                 if (!f.isFile()) {
                     sendJson(out, 404, "{\"error\":\"no such file\"}");
                     return;
@@ -2251,12 +2269,15 @@ public final class IdeServer {
                 Map<String, Object> d = Json.obj(Json.parse(
                     new String(body, StandardCharsets.UTF_8)));
                 String rel = Json.str(d, "path", "");
-                File f = safe(rel);
+                // v3.62.0: a "root" field writes into that
+                // root (its own Local History included).
+                File base = rootBase(d);
+                File f = safeIn(base, rel);
                 if (f.getParentFile() != null) f.getParentFile().mkdirs();
                 String content = Json.str(d, "content", "");
-                snapshotHistory(f, content);
+                snapshotHistory(base, f, content);
                 writeFile(f, content);
-                pvNoteChange(rel);
+                if (base == workspace) pvNoteChange(rel);
                 sendJson(out, "{\"ok\":true,\"path\":" + Json.quote(rel) + "}");
             } catch (Exception e) {
                 sendJson(out, 400, "{\"error\":" + Json.quote(msg(e)) + "}");
@@ -2413,8 +2434,10 @@ public final class IdeServer {
                 Map<String, Object> d = Json.obj(Json.parse(
                     new String(body, StandardCharsets.UTF_8)));
                 String rel = Json.str(d, "path", "");
-                File f = safe(rel);
-                if (f.getPath().equals(workspace.getCanonicalPath()))
+                // v3.62.0: a "root" field mkdirs in that root.
+                File base = rootBase(d);
+                File f = safeIn(base, rel);
+                if (f.getPath().equals(base.getCanonicalPath()))
                     throw new IOException("workspace root already exists");
                 f.mkdirs();
                 sendJson(out, "{\"ok\":true,\"path\":" + Json.quote(rel) + "}");
@@ -2450,8 +2473,10 @@ public final class IdeServer {
                     new String(body, StandardCharsets.UTF_8)));
                 String from = Json.str(d, "from", "");
                 String to = Json.str(d, "to", "");
-                File src = safe(from);
-                File dst = safe(to);
+                // v3.62.0: rename stays inside ONE root.
+                File base = rootBase(d);
+                File src = safeIn(base, from);
+                File dst = safeIn(base, to);
                 if (!src.exists())
                     throw new IOException("no such file: " + from);
                 if (dst.exists())
@@ -2459,7 +2484,8 @@ public final class IdeServer {
                 if (dst.getParentFile() != null) dst.getParentFile().mkdirs();
                 if (!src.renameTo(dst))
                     throw new IOException("rename failed");
-                pvNoteChanges(Arrays.asList(from, to));
+                if (base == workspace)
+                    pvNoteChanges(Arrays.asList(from, to));
                 sendJson(out, "{\"ok\":true,\"path\":" + Json.quote(to) + "}");
             } catch (Exception e) {
                 sendJson(out, 400, "{\"error\":" + Json.quote(msg(e)) + "}");
@@ -3042,13 +3068,17 @@ public final class IdeServer {
                 Map<String, Object> d = Json.obj(Json.parse(
                     new String(body, StandardCharsets.UTF_8)));
                 String rel = Json.str(d, "path", "");
-                File f = safe(rel);
-                if (f.getPath().equals(workspace.getCanonicalPath()))
+                // v3.62.0: a "root" field deletes inside
+                // that root; a root itself is never
+                // deleted through the file API.
+                File base = rootBase(d);
+                File f = safeIn(base, rel);
+                if (f.getPath().equals(base.getCanonicalPath()))
                     throw new IOException("cannot delete the workspace root");
                 if (!f.exists())
                     throw new IOException("no such file: " + rel);
                 deleteRecursive(f);
-                pvNoteChange(rel);
+                if (base == workspace) pvNoteChange(rel);
                 sendJson(out, "{\"ok\":true,\"path\":" + Json.quote(rel) + "}");
             } catch (Exception e) {
                 sendJson(out, 400, "{\"error\":" + Json.quote(msg(e)) + "}");
@@ -3073,10 +3103,57 @@ public final class IdeServer {
                         + Json.quote(sshSession.auth)
                         + "},\"trusted\":false}");
                 } else {
+                    // v3.62.0: the root set rides along
+                    // (primary first). SSH workspaces are
+                    // a single remote root and return no
+                    // roots field at all.
                     sendJson(out,
-                        "{\"workspace\":\"on-device\"}");
+                        "{\"workspace\":\"on-device\""
+                        + ",\"roots\":" + rootsJson() + "}");
                 }
             } else {
+                // v3.62.0: root management rides this
+                // route (a "rootsAction" field) - the
+                // workspace itself stays fixed, exactly
+                // as the 400 below has always said.
+                Map<String, Object> rd = null;
+                try {
+                    rd = Json.obj(Json.parse(new String(
+                        body, StandardCharsets.UTF_8)));
+                } catch (Exception e) { /* not JSON: the
+                    historic 400 below answers */ }
+                if (rd != null && rd.containsKey("rootsAction")) {
+                    if (sshSession != null) {
+                        sendJson(out, 400, "{\"error\":"
+                            + Json.quote(
+                                "Not available for SSH "
+                                + "workspaces yet: a remote "
+                                + "workspace is a single root.")
+                            + ",\"code\":\"ssh-workspace\"}");
+                        return;
+                    }
+                    try {
+                        String act = Json.str(rd,
+                            "rootsAction", "");
+                        String roots;
+                        if (act.equals("add")) {
+                            roots = rootsAdd(Json.str(rd,
+                                "name", ""));
+                        } else if (act.equals("remove")) {
+                            roots = rootsRemove(Json.str(rd,
+                                "id", ""));
+                        } else {
+                            throw new IOException(
+                                "unknown rootsAction");
+                        }
+                        sendJson(out, "{\"ok\":true,"
+                            + "\"roots\":" + roots + "}");
+                    } catch (Exception e) {
+                        sendJson(out, 400, "{\"error\":"
+                            + Json.quote(msg(e)) + "}");
+                    }
+                    return;
+                }
                 sendJson(out, 400, "{\"error\":\"The workspace is fixed "
                     + "in the phone build - use Import/Export.\"}");
             }
@@ -3168,37 +3245,74 @@ public final class IdeServer {
                     }
                 }
                 String needleL = needle.toLowerCase();
-                List<File> files = new ArrayList<>();
-                collectTextFiles(workspace, files);
+                // v3.62.0: with "roots": "all" the scan
+                // runs over every root (primary first) and
+                // each match names its root, mirroring the
+                // desktop route. The default stays the
+                // historic primary-only scan and shape.
+                List<File> scanBases = new ArrayList<>();
+                List<String> scanIds = new ArrayList<>();
+                List<String> scanNames = new ArrayList<>();
+                scanBases.add(workspace);
+                scanIds.add(RootsStore.PRIMARY_ID);
+                scanNames.add(null);
+                if ("all".equals(Json.str(d, "roots", ""))) {
+                    for (Map<String, Object> e
+                            : extraRootEntries()) {
+                        String rid = Json.str(e, "id", "");
+                        scanBases.add(RootsStore.rootDir(
+                            filesDir, rid));
+                        scanIds.add(rid);
+                        scanNames.add(Json.str(e, "name", rid));
+                    }
+                }
+                boolean multi = scanBases.size() > 1;
                 StringBuilder b = new StringBuilder("{\"matches\":[");
                 int count = 0;
-                for (File f : files) {
-                    if (count >= 200) break;
-                    String text;
-                    try { text = readFile(f); } catch (Exception e) {
-                        continue;
-                    }
-                    String rel = workspace.toURI().relativize(
-                        f.toURI()).getPath();
-                    String[] lines = text.split("\n", -1);
-                    for (int i = 0; i < lines.length && count < 200; i++) {
-                        boolean hit;
-                        if (pat != null)
-                            hit = pat.matcher(lines[i]).find();
-                        else if (ign)
-                            hit = lines[i].toLowerCase()
-                                .contains(needleL);
-                        else
-                            hit = lines[i].contains(needle);
-                        if (hit) {
-                            if (count > 0) b.append(',');
-                            String t = lines[i].trim();
-                            if (t.length() > 200) t = t.substring(0, 200);
-                            b.append("{\"path\":").append(Json.quote(rel))
-                             .append(",\"line\":").append(i + 1)
-                             .append(",\"text\":").append(Json.quote(t))
-                             .append("}");
-                            count++;
+                for (int bi = 0; bi < scanBases.size()
+                        && count < 200; bi++) {
+                    File base = scanBases.get(bi);
+                    if (!base.isDirectory()) continue;
+                    List<File> files = new ArrayList<>();
+                    collectTextFiles(base, files);
+                    for (File f : files) {
+                        if (count >= 200) break;
+                        String text;
+                        try { text = readFile(f); } catch (Exception e) {
+                            continue;
+                        }
+                        String rel = base.toURI().relativize(
+                            f.toURI()).getPath();
+                        String[] lines = text.split("\n", -1);
+                        for (int i = 0; i < lines.length && count < 200; i++) {
+                            boolean hit;
+                            if (pat != null)
+                                hit = pat.matcher(lines[i]).find();
+                            else if (ign)
+                                hit = lines[i].toLowerCase()
+                                    .contains(needleL);
+                            else
+                                hit = lines[i].contains(needle);
+                            if (hit) {
+                                if (count > 0) b.append(',');
+                                String t = lines[i].trim();
+                                if (t.length() > 200) t = t.substring(0, 200);
+                                b.append("{\"path\":").append(Json.quote(rel))
+                                 .append(",\"line\":").append(i + 1)
+                                 .append(",\"text\":").append(Json.quote(t));
+                                if (multi) {
+                                    b.append(",\"root\":")
+                                     .append(Json.quote(
+                                         scanIds.get(bi)))
+                                     .append(",\"rootName\":")
+                                     .append(scanNames.get(bi) == null
+                                         ? "null"
+                                         : Json.quote(
+                                             scanNames.get(bi)));
+                                }
+                                b.append("}");
+                                count++;
+                            }
                         }
                     }
                 }
@@ -6052,6 +6166,17 @@ public final class IdeServer {
     }
 
     private File safe(String rel) throws IOException {
+        return safeIn(workspace, rel);
+    }
+
+    /* v3.62.0: containment against an arbitrary root base
+       (safe() is this with the primary workspace). The
+       rule is identical - canonical path must stay inside
+       the base - only the base changes, so a file
+       operation addressed to one root can never escape
+       into another. */
+    private File safeIn(File base, String rel)
+            throws IOException {
         // R14: C0 controls and DEL refused.
         if (rel != null) {
             for (int i = 0; i < rel.length(); i++) {
@@ -6062,11 +6187,111 @@ public final class IdeServer {
             }
         }
         if (rel == null || rel.isEmpty()) throw new IOException("no path");
-        File f = new File(workspace, rel).getCanonicalFile();
-        File root = workspace.getCanonicalFile();
+        File f = new File(base, rel).getCanonicalFile();
+        File root = base.getCanonicalFile();
         if (!PathCheck.inside(root, f))
             throw new IOException("path escapes workspace");
         return f;
+    }
+
+    /* ---------- v3.62.0: multi-root workspaces ----------
+       The fixed on-device workspace stays the PRIMARY
+       root: git, run, the agent, checkpoints, backups
+       and preview keep operating on it (their panels
+       label that scope). Extra roots are named folders
+       in app storage (filesDir/mroots/<id>, registered
+       in RootsStore); the file APIs resolve against the
+       named root when a request carries one, and
+       find-in-project can search across all roots.
+       Root management rides POST /api/workspace with a
+       "rootsAction" field - no new route paths. */
+
+    private List<Map<String, Object>> extraRootEntries() {
+        return RootsStore.load(filesDir);
+    }
+
+    /** The base folder for a root id from a request.
+     *  Absent / "primary" -> the primary workspace. An
+     *  unknown id is an error, never a silent fall-back
+     *  (a wrong-root write must not land in the primary
+     *  by accident). */
+    private File rootBase(String rootId) throws IOException {
+        if (rootId == null || rootId.isEmpty()
+                || RootsStore.PRIMARY_ID.equals(rootId))
+            return workspace;
+        for (Map<String, Object> e : extraRootEntries()) {
+            if (rootId.equals(Json.str(e, "id", ""))) {
+                File dir = RootsStore.rootDir(filesDir, rootId);
+                dir.mkdirs();
+                return dir;
+            }
+        }
+        throw new IOException("unknown root: " + rootId);
+    }
+
+    private File rootBase(Map<String, Object> body)
+            throws IOException {
+        return rootBase(body == null ? null
+            : Json.str(body, "root", null));
+    }
+
+    /** The root list the client renders: the primary
+     *  root first, then the registered extra roots. */
+    private String rootsJson() {
+        StringBuilder b = new StringBuilder("[");
+        b.append("{\"id\":\"primary\",\"name\":")
+         .append(Json.quote("On-device workspace"))
+         .append(",\"path\":\"on-device\",\"primary\":true}");
+        for (Map<String, Object> e : extraRootEntries()) {
+            String id = Json.str(e, "id", "");
+            b.append(",{\"id\":").append(Json.quote(id))
+             .append(",\"name\":")
+             .append(Json.quote(Json.str(e, "name", id)))
+             .append(",\"path\":")
+             .append(Json.quote(
+                 RootsStore.rootDir(filesDir, id).getPath()))
+             .append(",\"primary\":false}");
+        }
+        return b.append(']').toString();
+    }
+
+    private String rootsAdd(String name) throws IOException {
+        String clean = RootsStore.checkName(name);
+        if (clean == null)
+            throw new IOException(
+                "a root needs a name (1-60 characters)");
+        List<Map<String, Object>> entries = extraRootEntries();
+        String id = RootsStore.nextId(entries);
+        RootsStore.rootDir(filesDir, id).mkdirs();
+        Map<String, Object> e = new LinkedHashMap<>();
+        e.put("id", id);
+        e.put("name", clean);
+        entries.add(e);
+        RootsStore.save(filesDir, entries);
+        return rootsJson();
+    }
+
+    private String rootsRemove(String id) throws IOException {
+        if (RootsStore.PRIMARY_ID.equals(id))
+            throw new IOException(
+                "the primary root cannot be removed");
+        List<Map<String, Object>> entries = extraRootEntries();
+        List<Map<String, Object>> kept = new ArrayList<>();
+        boolean found = false;
+        for (Map<String, Object> e : entries) {
+            if (id != null
+                    && id.equals(Json.str(e, "id", ""))) {
+                found = true;
+            } else {
+                kept.add(e);
+            }
+        }
+        if (!found)
+            throw new IOException("unknown root: " + id);
+        RootsStore.save(filesDir, kept);
+        // The folder and its files stay in app storage;
+        // only the registration goes (the panel says so).
+        return rootsJson();
     }
 
     // ---- Roadmap G32: verify pipeline (phone edition) ----
@@ -9629,14 +9854,21 @@ public final class IdeServer {
      * the newest 20 per file. Best-effort by design.
      */
     private void snapshotHistory(File f, String newContent) {
+        snapshotHistory(workspace, f, newContent);
+    }
+
+    /* v3.62.0: history for a file in a named root lands
+       in THAT root's .ghostide-history. */
+    private void snapshotHistory(File root, File f,
+            String newContent) {
         try {
             if (!f.isFile()) return;
             String old = readFile(f);
             if (old.equals(newContent)) return;
-            String rel = workspace.toURI().relativize(
+            String rel = root.toURI().relativize(
                 f.toURI()).getPath();
             File parent = new File(rel).getParentFile();
-            File hdir = new File(new File(workspace,
+            File hdir = new File(new File(root,
                 ".ghostide-history"),
                 parent == null ? "." : parent.getPath());
             hdir.mkdirs();
