@@ -33098,6 +33098,46 @@
   var currentFile = null;
   var dirty = false;
   var modelUp = false;
+  var LARGE_FILE_THRESHOLD = 2e5;
+  function isLargeFileSize(n) {
+    return typeof n === "number" && n >= LARGE_FILE_THRESHOLD;
+  }
+  function diagnosticsAllowedForLength(n, diagSetting) {
+    return diagSetting !== false && !isLargeFileSize(n);
+  }
+  function lspAllowedForLength(n) {
+    return !isLargeFileSize(n);
+  }
+  function infillAllowedForLength(n) {
+    return !isLargeFileSize(n);
+  }
+  try {
+    window.__ghostLargeFile = {
+      LARGE_FILE_THRESHOLD,
+      isLargeFileSize,
+      diagnosticsAllowedForLength,
+      lspAllowedForLength,
+      infillAllowedForLength
+    };
+  } catch (e) {
+  }
+  function currentDocIsLarge() {
+    try {
+      return !!(view && view.state && isLargeFileSize(view.state.doc.length));
+    } catch (e) {
+      return false;
+    }
+  }
+  function updateLargeChip() {
+    const chip = $("largeChip");
+    if (!chip) return;
+    if (currentFile && currentDocIsLarge()) {
+      chip.textContent = "Large file mode: checks, LSP + autocomplete off";
+      chip.classList.remove("hidden");
+    } else {
+      chip.classList.add("hidden");
+    }
+  }
   var wrapComp = new Compartment();
   function wrapExt() {
     return settings.wrap ? EditorView.lineWrapping : [];
@@ -33125,8 +33165,12 @@
       extensions: baseExtensions(null)
     })
   });
-  function baseExtensions(path) {
+  function baseExtensions(path, large) {
     const lang = langFor(path || "");
+    if (large === void 0) {
+      const st = path ? tabStates.get(path) : null;
+      large = !!(st && isLargeFileSize(st.doc.length));
+    }
     return [
       basicSetup,
       oneDark,
@@ -33164,23 +33208,27 @@
         { key: "Mod-Alt-ArrowDown", run: (v) => addCursorLine(v, 1) },
         { key: "Mod-Shift-d", run: selectAllOccurrences }
       ]),
-      wrapComp.of(wrapExt()),
+      wrapComp.of(large ? [] : wrapExt()),
       indentComp.of(indentExt()),
-      wsComp.of(wsExt()),
-      diagComp.of(diagExt()),
-      foldComp.of(foldExt()),
+      wsComp.of(large ? [] : wsExt()),
+      diagComp.of(large ? [] : diagExt()),
+      foldComp.of(large ? codeFolding() : foldExt()),
       /* Desktop Cycle 2 (D4): LSP hover, completion and
          go-to-definition (F12). The three factories are
          hoisted function declarations further down (the
          TDZ rule): constructing the extensions here only
          stores the references; they run on user input,
-         long after the module has fully loaded. */
-      lspHoverExt(),
-      lspCompletionExt(),
-      keymap.of([{ key: "F12", run: (v) => {
-        lspGoToDefinition(v);
-        return true;
-      } }]),
+         long after the module has fully loaded.
+         v3.28: in Large File Mode none of the three are
+         installed - no hover, no completion, no F12. */
+      ...large ? [] : [
+        lspHoverExt(),
+        lspCompletionExt(),
+        keymap.of([{ key: "F12", run: (v) => {
+          lspGoToDefinition(v);
+          return true;
+        } }])
+      ],
       keymap.of(foldKeymap),
       EditorView.updateListener.of((u) => {
         if (u.selectionSet || u.docChanged) {
@@ -33200,6 +33248,7 @@
           updateCrumbs();
         }
         if (u.docChanged) {
+          updateLargeChip();
           if (!accepting) {
             clearGhost(u.view);
             scheduleInfill(u.view);
@@ -33241,6 +33290,7 @@
   function scheduleInfill(v) {
     if (!modelUp) return;
     if (!settings.autocomplete) return;
+    if (v && v.state && !infillAllowedForLength(v.state.doc.length)) return;
     clearTimeout(infillTimer);
     $("autocompleteState").textContent = "autocomplete: thinking\u2026";
     infillTimer = setTimeout(() => runInfill(v), settings.infillDelay);
@@ -33606,6 +33656,7 @@
     loadFiles();
     noteRecentFile(path);
     updateCrumbs();
+    updateLargeChip();
     refreshDiagnostics();
   }
   function closeTab(p) {
@@ -33635,6 +33686,7 @@
         doc: "",
         extensions: baseExtensions(null)
       }));
+      updateLargeChip();
       $("currentFile").textContent = "no file open";
       setSaveState("");
       $("draftBar").classList.add("hidden");
@@ -33667,11 +33719,11 @@
       alert(d.error);
       return;
     }
-    if (!skipGuard && d.content && d.content.length > 2e5 && !confirm(path + " is " + Math.round(d.content.length / 1024) + " KB - large files can make the editor sluggish, especially on the phone. Open it anyway?")) return;
+    if (!skipGuard && d.content && isLargeFileSize(d.content.length) && !confirm(path + " is " + Math.round(d.content.length / 1024) + " KB - it will open in Large File Mode: editing stays fast, but syntax checks, LSP and autocomplete are off for this file. Open it anyway?")) return;
     tabOrder.push(path);
     tabStates.set(path, EditorState.create({
       doc: d.content,
-      extensions: baseExtensions(path)
+      extensions: baseExtensions(path, isLargeFileSize(d.content.length))
     }));
     tabDirty.set(path, false);
     pairNoteOpened(path, d.content);
@@ -33766,11 +33818,22 @@
   var diagTimer = null;
   var diagProblem = null;
   function queueDiagnostics() {
+    if (typeof view !== "undefined" && view.state && !diagnosticsAllowedForLength(view.state.doc.length, settings.diag)) {
+      clearTimeout(diagTimer);
+      return;
+    }
     clearTimeout(diagTimer);
     diagTimer = setTimeout(refreshDiagnostics, 1200);
   }
   async function refreshDiagnostics() {
     const chip = $("diagChip");
+    if (currentFile && typeof view !== "undefined" && view.state && !diagnosticsAllowedForLength(view.state.doc.length, settings.diag)) {
+      diagProblem = null;
+      syntaxDiags = [];
+      if (chip) chip.classList.add("hidden");
+      updateLargeChip();
+      return;
+    }
     if (!currentFile || settings.diag === false) {
       diagProblem = null;
       if (chip) chip.classList.add("hidden");
@@ -33907,6 +33970,7 @@
   }
   async function lspOpenFile(path, content2) {
     if (!lspEnabled() || !lspLangFor(path) || lspOpenPaths.has(path)) return;
+    if (content2 != null && !lspAllowedForLength(content2.length)) return;
     lspOpenPaths.add(path);
     try {
       await postJson(
@@ -33920,6 +33984,7 @@
   }
   function queueLspChange() {
     if (!lspEnabled() || !currentFile || !lspOpenPaths.has(currentFile)) return;
+    if (typeof view !== "undefined" && view.state && !lspAllowedForLength(view.state.doc.length)) return;
     clearTimeout(lspChangeTimer);
     lspChangeTimer = setTimeout(async () => {
       const path = currentFile;
@@ -33972,6 +34037,7 @@
   function lspHoverExt() {
     return hoverTooltip(async (viewArg, pos) => {
       if (!lspEnabled() || !currentFile || !lspLangFor(currentFile)) return null;
+      if (!lspAllowedForLength(viewArg.state.doc.length)) return null;
       const path = currentFile;
       const line = viewArg.state.doc.lineAt(pos);
       try {
@@ -34014,6 +34080,7 @@
   }
   async function lspCompletionSource(context) {
     if (!lspEnabled() || !currentFile || !lspLangFor(currentFile)) return null;
+    if (!lspAllowedForLength(context.state.doc.length)) return null;
     const word = context.matchBefore(/[\w$]+/);
     if (!context.explicit && !word) return null;
     const path = currentFile;
@@ -34069,6 +34136,7 @@
   }
   async function lspGoToDefinition(viewArg) {
     if (!lspEnabled() || !currentFile || !lspLangFor(currentFile)) return;
+    if (!lspAllowedForLength(viewArg.state.doc.length)) return;
     const path = currentFile;
     const pos = viewArg.state.selection.main.head;
     const line = viewArg.state.doc.lineAt(pos);
@@ -38273,20 +38341,24 @@
   var splitView = null;
   var splitFile = null;
   var splitDirty = false;
-  function splitExtensions(path) {
+  function splitExtensions(path, large) {
+    if (large === void 0) {
+      const st = path ? tabStates.get(path) : null;
+      large = !!(st && isLargeFileSize(st.doc.length));
+    }
     return [
       basicSetup,
       oneDark,
       ghostTheme,
       syntaxHighlighting(ghostHighlight),
-      wrapComp.of(wrapExt()),
+      wrapComp.of(large ? [] : wrapExt()),
       indentComp.of(indentExt()),
-      wsComp.of(wsExt()),
+      wsComp.of(large ? [] : wsExt()),
       /* Cycle 8 I9: the split pane gets the same
          compartments - it has its own extension list
          and would otherwise silently miss the cycle. */
-      diagComp.of(diagExt()),
-      foldComp.of(foldExt()),
+      diagComp.of(large ? [] : diagExt()),
+      foldComp.of(large ? codeFolding() : foldExt()),
       keymap.of(foldKeymap),
       langFor(path || ""),
       keymap.of([
@@ -38308,7 +38380,10 @@
     if (!splitView || !splitFile) return;
     tabStates.set(splitFile, EditorState.create({
       doc: splitView.state.doc.toString(),
-      extensions: baseExtensions(splitFile)
+      extensions: baseExtensions(
+        splitFile,
+        isLargeFileSize(splitView.state.doc.length)
+      )
     }));
     tabDirty.set(splitFile, splitDirty);
   }
@@ -38333,12 +38408,12 @@
         alert(d.error);
         return;
       }
-      if (d.content && d.content.length > 2e5 && !confirm(path + " is " + Math.round(d.content.length / 1024) + " KB - large files can make the editor sluggish. Open it anyway?")) return;
+      if (d.content && isLargeFileSize(d.content.length) && !confirm(path + " is " + Math.round(d.content.length / 1024) + " KB - it will open in Large File Mode: syntax checks, LSP and autocomplete are off for this file. Open it anyway?")) return;
       docText = d.content;
       tabOrder.push(path);
       tabStates.set(path, EditorState.create({
         doc: docText,
-        extensions: baseExtensions(path)
+        extensions: baseExtensions(path, isLargeFileSize(docText.length))
       }));
       tabDirty.set(path, false);
       renderTabs();
@@ -38347,7 +38422,7 @@
     splitDirty = !!tabDirty.get(path);
     const st = EditorState.create({
       doc: docText,
-      extensions: splitExtensions(path)
+      extensions: splitExtensions(path, isLargeFileSize(docText.length))
     });
     if (!splitView) {
       splitView = new EditorView({ state: st, parent: $("editor2") });
@@ -39053,17 +39128,23 @@
   $("setWrap").onchange = (e) => {
     settings.wrap = e.target.checked;
     saveSettings();
-    const eff = { effects: wrapComp.reconfigure(wrapExt()) };
-    view.dispatch(eff);
-    if (splitView) splitView.dispatch(eff);
+    view.dispatch({ effects: wrapComp.reconfigure(
+      isLargeFileSize(view.state.doc.length) ? [] : wrapExt()
+    ) });
+    if (splitView) splitView.dispatch({ effects: wrapComp.reconfigure(
+      isLargeFileSize(splitView.state.doc.length) ? [] : wrapExt()
+    ) });
   };
   $("setDiag").checked = settings.diag !== false;
   $("setDiag").onchange = (e) => {
     settings.diag = e.target.checked;
     saveSettings();
-    const eff = { effects: diagComp.reconfigure(diagExt()) };
-    view.dispatch(eff);
-    if (splitView) splitView.dispatch(eff);
+    view.dispatch({ effects: diagComp.reconfigure(
+      isLargeFileSize(view.state.doc.length) ? [] : diagExt()
+    ) });
+    if (splitView) splitView.dispatch({ effects: diagComp.reconfigure(
+      isLargeFileSize(splitView.state.doc.length) ? [] : diagExt()
+    ) });
     if (!settings.diag) {
       diagProblem = null;
       view.dispatch(setDiagnostics(view.state, []));
@@ -39102,9 +39183,12 @@
   $("setFold").onchange = (e) => {
     settings.fold = e.target.checked;
     saveSettings();
-    const eff = { effects: foldComp.reconfigure(foldExt()) };
-    view.dispatch(eff);
-    if (splitView) splitView.dispatch(eff);
+    view.dispatch({ effects: foldComp.reconfigure(
+      isLargeFileSize(view.state.doc.length) ? codeFolding() : foldExt()
+    ) });
+    if (splitView) splitView.dispatch({ effects: foldComp.reconfigure(
+      isLargeFileSize(splitView.state.doc.length) ? codeFolding() : foldExt()
+    ) });
   };
   $("setShort").checked = settings.shortAnswers;
   $("setShort").onchange = (e) => {
@@ -40082,7 +40166,7 @@
       if (d.error || d.content == null) return false;
       tabStates.set(p, EditorState.create({
         doc: d.content,
-        extensions: baseExtensions(p)
+        extensions: baseExtensions(p, isLargeFileSize(d.content.length))
       }));
       tabDirty.set(p, false);
       if (p === currentFile) activateTab(p);
@@ -41977,7 +42061,9 @@
   $("setWs").onchange = (e) => {
     settings.whitespace = e.target.checked;
     saveSettings();
-    view.dispatch({ effects: wsComp.reconfigure(wsExt()) });
+    view.dispatch({ effects: wsComp.reconfigure(
+      isLargeFileSize(view.state.doc.length) ? [] : wsExt()
+    ) });
   };
   function syncChatControls() {
     const style = settings.chatStyle || "balanced";

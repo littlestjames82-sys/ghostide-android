@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.28.0",
+   "date": "Dec 7, 2026",
+   "goal": "Performance pass: Large File Mode",
+   "summary": "Both trains bumped together per check_versions.py: 3.27.0 -> 3.28.0, Android versionCode 226 -> 227; the five Python health-version pins moved to 3.28.0, the cycle1 update-feed fixture moved ahead one train to 3.29.0, an"
+  },
+  {
    "version": "3.27.0",
    "date": "Nov 23, 2026",
    "goal": "Mobile Cycle 1 M5: in-app APK update check",
