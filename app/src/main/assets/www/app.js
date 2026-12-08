@@ -16777,6 +16777,7 @@ var I18N = {
   toolStats: { en: "Project stats", es: "Estad\xEDsticas del proyecto" },
   toolSlice: { en: "Save slice as file", es: "Guardar recorte como archivo" },
   toolHistory: { en: "Local history", es: "Historial local" },
+  toolTreeCkpts: { en: "\u{1F333} Tree checkpoints", es: "\u{1F333} Puntos de control del \xE1rbol" },
   toolRepoMap: { en: "Repo map", es: "Mapa del repositorio" },
   toolTests: { en: "Test runner", es: "Ejecutar pruebas" },
   toolDebug: { en: "Debug this file", es: "Depurar este archivo" },
@@ -20278,6 +20279,7 @@ var COMMANDS = [
   { title: "Dependency health", run: () => $("toolDepHealth").click() },
   { title: "Release wizard", run: () => $("toolRelease").click() },
   { title: "Ship check", run: () => $("toolShipCheck").click() },
+  { title: "Tree checkpoints", run: () => $("toolTreeCkpts").click() },
   { title: "Dev utilities", run: () => $("toolUtils").click() },
   { title: "Review changes (pre-commit)", run: () => $("gitReview").click() },
   { title: "Context lab", run: () => $("toolContext").click() },
@@ -20796,6 +20798,10 @@ function fmtSnapTs(ts) {
   if (!m) return ts;
   return m[1] + "-" + m[2] + "-" + m[3] + " " + m[4] + ":" + m[5] + ":" + m[6];
 }
+$("toolTreeCkpts").onclick = () => {
+  hideTools();
+  openTreeCheckpointsPanel();
+};
 $("toolHistory").onclick = async () => {
   hideTools();
   if (!currentFile) {
@@ -21615,6 +21621,8 @@ function buildRunRecord(f) {
     approvals,
     filesChanged,
     checkpoint: f.checkpoint || null,
+    treeCheckpoint: f.treeCheckpoint || null,
+    treeCheckpointSkipped: f.treeCheckpointSkipped || null,
     skipped: (Array.isArray(f.skipped) ? f.skipped : []).slice(0, 100).map((p) => cap(p, 300))
   };
 }
@@ -21632,6 +21640,121 @@ window.__ghostRunReview = {
   buildRunRecord,
   RUN_CKPT_MAX_CHARS
 };
+var TREE_CKPT_CAP_BYTES = 200 * 1024 * 1024;
+var TREE_CKPT_KEEP = 10;
+var TREE_CKPT_KEEP_HOURS = 48;
+function treeChkptConfirmText(diff) {
+  const c = diff && diff.counts || { changed: 0, created: 0, deleted: 0 };
+  let s = "Restore will revert " + c.changed + " changed file(s) and delete " + c.created + " file(s) created after this checkpoint";
+  if (c.deleted)
+    s += ", and bring back " + c.deleted + " deleted file(s)";
+  s += ". A safety checkpoint of the current state is taken first, so this restore can itself be undone.";
+  return s;
+}
+function treeChkptSkippedNote(result) {
+  if (!result || result.skipped !== "too-large")
+    return "";
+  return "checkpoint skipped: workspace too large (" + Math.round((result.totalBytes || 0) / 1048576) + " MB, over the " + Math.round(TREE_CKPT_CAP_BYTES / 1048576) + " MB checkpoint cap)";
+}
+function treeChkptEntryLine(ck) {
+  return "\u{1F333} " + (ck.createdAt || "") + " - " + (ck.label === "pre-restore" ? "pre-restore safety checkpoint" : ck.task || "agent task") + " (" + (ck.files || 0) + " file(s), " + Math.max(1, Math.round((ck.bytes || 0) / 1024)) + " KB)";
+}
+window.__ghostTreeChkpt = {
+  TREE_CKPT_CAP_BYTES,
+  TREE_CKPT_KEEP,
+  TREE_CKPT_KEEP_HOURS,
+  treeChkptConfirmText,
+  treeChkptSkippedNote,
+  treeChkptEntryLine
+};
+async function takeTreeCheckpoint(runId, task) {
+  try {
+    const d = await postJson(
+      "/api/checkpoints",
+      {
+        runId: runId || "",
+        task: task || "",
+        label: ""
+      }
+    );
+    if (d && d.ok && d.checkpoint)
+      return { id: d.checkpoint.id };
+    if (d && d.skipped)
+      return {
+        skipped: d.skipped,
+        totalBytes: d.totalBytes,
+        capBytes: d.capBytes
+      };
+  } catch (e) {
+  }
+  return null;
+}
+async function restoreTreeCheckpointById(id) {
+  let diff = null;
+  try {
+    const r = await fetch("/api/checkpoints/diff?id=" + encodeURIComponent(id));
+    diff = await r.json();
+  } catch (e) {
+  }
+  if (!diff || diff.error) {
+    addMsg("SYSTEM", "\u{1F333} Tree checkpoint unavailable: " + (diff && diff.error || "no answer from the server") + ".");
+    return;
+  }
+  if (!confirm(treeChkptConfirmText(diff))) return;
+  let d = null;
+  try {
+    d = await postJson(
+      "/api/checkpoints/restore",
+      { id }
+    );
+  } catch (e) {
+  }
+  if (!d || d.error || !d.ok) {
+    addMsg("SYSTEM", "\u{1F333} Restore failed: " + (d && d.error || "no answer from the server") + ".");
+    return;
+  }
+  loadFiles();
+  if (currentFile) await reloadCurrentFromDisk();
+  addMsg("SYSTEM", "\u{1F333} Tree checkpoint restored: " + d.result.reverted + " file(s) reverted, " + d.result.deleted + " created file(s) deleted, " + d.result.broughtBack + " deleted file(s) brought back. The state from before this restore is kept as a pre-restore checkpoint.");
+}
+async function openTreeCheckpointsPanel() {
+  hideTools();
+  $("todoTitle").textContent = "\u{1F333} Tree checkpoints";
+  const box = $("todoResults");
+  while (box.firstChild) box.removeChild(box.firstChild);
+  const head = document.createElement("div");
+  head.className = "dim";
+  head.textContent = "Whole-workspace snapshots taken automatically before each agent or plan run and kept outside the workspace (newest " + TREE_CKPT_KEEP + ", plus the last " + TREE_CKPT_KEEP_HOURS + " hours). Restoring one reverts changed files, deletes files created since, and brings back deleted files.";
+  box.appendChild(head);
+  let d = null;
+  try {
+    const r = await fetch("/api/checkpoints");
+    d = await r.json();
+  } catch (e) {
+  }
+  const list = d && d.checkpoints || [];
+  if (!list.length) {
+    const el = document.createElement("div");
+    el.className = "dim";
+    el.textContent = "No tree checkpoints yet. One is taken automatically before the next agent or plan run.";
+    box.appendChild(el);
+  }
+  for (const ck of list) {
+    const row = document.createElement("div");
+    row.className = "findRow";
+    row.textContent = treeChkptEntryLine(ck);
+    box.appendChild(row);
+    const rrow = document.createElement("div");
+    rrow.className = "findRow";
+    rrow.textContent = "   \u21A9 Restore this checkpoint";
+    rrow.onclick = async () => {
+      $("todoPanel").classList.add("hidden");
+      await restoreTreeCheckpointById(ck.id);
+    };
+    box.appendChild(rrow);
+  }
+  $("todoPanel").classList.remove("hidden");
+}
 var TASK_SCHEMA = "ghostide.task";
 var TASK_SCHEMA_VERSION = 1;
 var TASK_KINDS = ["agent-run", "plan", "note"];
@@ -23386,6 +23509,12 @@ async function runAgent(task, opts) {
     Math.random().toString(36).slice(2, 6)
   );
   const runStartedAt = (/* @__PURE__ */ new Date()).toISOString();
+  const treeCkpt = await takeTreeCheckpoint(
+    runId,
+    task
+  );
+  if (treeCkpt && treeCkpt.skipped)
+    addMsg("SYSTEM", "\u{1F333} " + treeChkptSkippedNote(treeCkpt) + " - this run has no tree checkpoint.");
   const runOriginals = {};
   const runSkipped = [];
   const runApprovals = [];
@@ -24401,6 +24530,8 @@ async function runAgent(task, opts) {
     approvals: runApprovals,
     filesChanged: runFilesChanged,
     checkpoint: runCkptPath || null,
+    treeCheckpoint: treeCkpt && treeCkpt.id ? treeCkpt.id : null,
+    treeCheckpointSkipped: treeCkpt && treeCkpt.skipped ? treeCkpt.skipped : null,
     skipped: runSkipped,
     /* M2: a supervised run finishes the record it
        started, under its own id, createdAt and cap,
@@ -24496,6 +24627,12 @@ async function runPlan(task) {
     Math.random().toString(36).slice(2, 6)
   );
   const planStartedAt = (/* @__PURE__ */ new Date()).toISOString();
+  const planTreeCkpt = await takeTreeCheckpoint(
+    planRunId,
+    task
+  );
+  if (planTreeCkpt && planTreeCkpt.skipped)
+    addMsg("SYSTEM", "\u{1F333} " + treeChkptSkippedNote(planTreeCkpt) + " - this run has no tree checkpoint.");
   let planPath = "";
   let todos = [];
   addMsg("YOU", "\u{1F4DD} Plan: " + task);
@@ -24745,6 +24882,8 @@ async function runPlan(task) {
     approvals: [],
     filesChanged: [],
     checkpoint: null,
+    treeCheckpoint: planTreeCkpt && planTreeCkpt.id ? planTreeCkpt.id : null,
+    treeCheckpointSkipped: planTreeCkpt && planTreeCkpt.skipped ? planTreeCkpt.skipped : null,
     skipped: []
   });
   agentPillHide();
@@ -25340,6 +25479,25 @@ function openCheckpointsPanel() {
       row.className = "findRow";
       row.textContent = (run.mode === "plan" ? "\u{1F4DD} " : "\u{1F916} ") + (run.endedAt || run.startedAt || "") + " - " + (run.task || "agent task") + " (" + (run.outcome || "?") + ", " + run.files + " file(s))";
       runsBox.appendChild(row);
+      if (run.treeCheckpoint) {
+        const trow = document.createElement("div");
+        trow.className = "findRow";
+        trow.textContent = "   \u{1F333} Restore the tree checkpoint taken before this run";
+        trow.onclick = async () => {
+          $("todoPanel").classList.add("hidden");
+          await restoreTreeCheckpointById(
+            run.treeCheckpoint
+          );
+        };
+        runsBox.appendChild(trow);
+      } else if (run.treeCheckpointSkipped) {
+        const srow = document.createElement("div");
+        srow.className = "dim";
+        srow.textContent = "   \u{1F333} " + treeChkptSkippedNote(
+          { skipped: run.treeCheckpointSkipped }
+        );
+        runsBox.appendChild(srow);
+      }
     }
   }).catch(() => {
     runsBox.textContent = "";

@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.52.0",
+   "date": "Dec 8, 2026",
+   "goal": "Agent checkpoints",
+   "summary": "Agent checkpoints (Wave 3). Before every agent run and plan run, the client asks the server to snapshot the WHOLE workspace tree; the new @@TREECHKPT@@ web block carries the pure helpers (confirm copy, skip note, entry l"
+  },
+  {
    "version": "3.51.0",
    "date": "Dec 8, 2026",
    "goal": "SSH remote workspaces",

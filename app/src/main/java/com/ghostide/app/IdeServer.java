@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.51.0";
+    static final String VERSION = "3.52.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -1522,6 +1522,120 @@ public final class IdeServer {
                     + Json.quote(workspace.getPath()) + "}");
             } catch (Exception e) {
                 sendJson(out, 400, "{\"error\":" + Json.quote(msg(e)) + "}");
+            }
+            return;
+        }
+        if (path.equals("/api/checkpoints")) {
+            // v3.52: whole-tree agent checkpoints
+            // (see the TREE_CKPT helpers). GET lists;
+            // POST takes one. An oversize tree answers
+            // 200 with the skip recorded, never an
+            // error: a checkpoint must never block a
+            // run. Not in sshAllowed, so this refuses
+            // while an SSH workspace is active.
+            try {
+                if (method.equals("POST")) {
+                    Map<String, Object> d = Json.obj(
+                        Json.parse(new String(body,
+                            StandardCharsets.UTF_8)));
+                    String made = treeCkptCreate(
+                        Json.str(d, "runId", ""),
+                        Json.str(d, "task", ""),
+                        Json.str(d, "label", ""));
+                    if (made.startsWith("{\"skipped\"")) {
+                        Map<String, Object> sk = Json.obj(
+                            Json.parse(made));
+                        sendJson(out, "{\"ok\":false"
+                            + ",\"skipped\":"
+                            + Json.quote(Json.str(sk,
+                                "skipped", ""))
+                            + ",\"totalBytes\":"
+                            + (long) Json.numd(sk,
+                                "totalBytes", 0)
+                            + ",\"capBytes\":"
+                            + (long) Json.numd(sk,
+                                "capBytes", 0) + "}");
+                    } else {
+                        sendJson(out, "{\"ok\":true"
+                            + ",\"checkpoint\":" + made
+                            + "}");
+                    }
+                } else {
+                    StringBuilder b = new StringBuilder(
+                        "{\"checkpoints\":[");
+                    List<Map<String, Object>> entries =
+                        treeCkptEntries();
+                    for (int i = 0; i < entries.size();
+                            i++) {
+                        if (i > 0) b.append(',');
+                        b.append(treeCkptSummaryJson(
+                            entries.get(i)));
+                    }
+                    b.append("],\"workspace\":")
+                     .append(Json.quote(
+                         workspace.getPath()))
+                     .append('}');
+                    sendJson(out, b.toString());
+                }
+            } catch (Exception e) {
+                sendJson(out, 400, "{\"error\":"
+                    + Json.quote(msg(e)) + "}");
+            }
+            return;
+        }
+        if (path.equals("/api/checkpoints/diff")) {
+            // v3.52: what restoring this checkpoint
+            // would do, counted before anything is
+            // touched.
+            try {
+                String cid = queryParam(query, "id");
+                Map<String, Object> m =
+                    treeCkptLoad(cid);
+                List<List<String>> diff =
+                    treeCkptDiff(m);
+                String[] names = {"changed", "created",
+                    "deleted"};
+                StringBuilder b = new StringBuilder(
+                    "{\"id\":" + Json.quote(cid));
+                for (int k = 0; k < 3; k++) {
+                    b.append(",\"").append(names[k])
+                     .append("\":[");
+                    List<String> lst = diff.get(k);
+                    for (int i = 0; i < lst.size(); i++) {
+                        if (i > 0) b.append(',');
+                        b.append(Json.quote(lst.get(i)));
+                    }
+                    b.append(']');
+                }
+                b.append(",\"counts\":{\"changed\":")
+                 .append(diff.get(0).size())
+                 .append(",\"created\":")
+                 .append(diff.get(1).size())
+                 .append(",\"deleted\":")
+                 .append(diff.get(2).size())
+                 .append("}}");
+                sendJson(out, b.toString());
+            } catch (Exception e) {
+                sendJson(out, 400, "{\"error\":"
+                    + Json.quote(msg(e)) + "}");
+            }
+            return;
+        }
+        if (path.equals("/api/checkpoints/restore")
+                && method.equals("POST")) {
+            // v3.52: all-or-nothing restore (see
+            // treeCkptRestore).
+            try {
+                Map<String, Object> d = Json.obj(
+                    Json.parse(new String(body,
+                        StandardCharsets.UTF_8)));
+                String result = treeCkptRestore(
+                    Json.str(d, "id", ""));
+                sendJson(out, "{\"ok\":true,\"result\":"
+                    + result + "}");
+            } catch (Exception e) {
+                sendJson(out, 400, "{\"error\":"
+                    + Json.quote(msg(e)) + "}");
             }
             return;
         }
@@ -4310,6 +4424,462 @@ public final class IdeServer {
             sb.append(TaskStore.toJson(sums.get(i)));
         }
         return sb.append("]").toString();
+    }
+
+    // ---- v3.52: agent tree checkpoints ----
+    // Mirror of the desktop server's TREE_CKPT
+    // section: whole-workspace snapshots taken before
+    // agent/plan runs, stored OUTSIDE the workspace
+    // (filesDir/checkpoints/<ws-key>/) so the store
+    // never appears in the file tree or the sync file
+    // set. Restore is all-or-nothing: stored bytes are
+    // hash-verified, a "pre-restore" safety checkpoint
+    // of the current tree is taken, and a failure
+    // mid-apply rolls back from it. Retention: newest
+    // 10 plus everything from the last 48 hours,
+    // whichever keeps more. A tree over the cap is
+    // skipped, never half-taken. The routes are absent
+    // from sshAllowed, so they refuse while an SSH
+    // remote workspace is active.
+    private static final long TREE_CKPT_CAP_BYTES =
+        200L * 1024 * 1024;
+    private static final int TREE_CKPT_KEEP = 10;
+    private static final long TREE_CKPT_KEEP_MS =
+        48L * 3600 * 1000;
+    private static final Set<String> TREE_CKPT_SKIP =
+        new HashSet<String>(Arrays.asList(".git",
+            "node_modules", ".ghostide",
+            ".ghostide-history", "__pycache__",
+            ".venv", "venv", "dist", "build"));
+
+    private File treeCkptRoot() {
+        String wsPath;
+        try {
+            wsPath = workspace.getCanonicalPath();
+        } catch (Exception e) {
+            wsPath = workspace.getAbsolutePath();
+        }
+        String key = sha256Hex(wsPath.getBytes(
+            StandardCharsets.UTF_8)).substring(0, 16);
+        return new File(new File(ctx.getFilesDir(),
+            "checkpoints"), key);
+    }
+
+    private String treeCkptRel(File f) {
+        return workspace.toURI().relativize(
+            f.toURI()).getPath();
+    }
+
+    private void treeCkptCollect(File dir,
+                                 List<File> out) {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            if (TREE_CKPT_SKIP.contains(k.getName()))
+                continue;
+            if (java.nio.file.Files.isSymbolicLink(
+                    k.toPath()))
+                continue;
+            if (k.isDirectory())
+                treeCkptCollect(k, out);
+            else if (k.isFile()) out.add(k);
+        }
+    }
+
+    private List<File> treeCkptWalk() {
+        List<File> out = new ArrayList<>();
+        treeCkptCollect(workspace, out);
+        Collections.sort(out, new Comparator<File>() {
+            @Override public int compare(File a, File b) {
+                return treeCkptRel(a).compareTo(
+                    treeCkptRel(b));
+            }
+        });
+        return out;
+    }
+
+    private static void writeBytes(File f, byte[] raw)
+            throws IOException {
+        FileOutputStream out = new FileOutputStream(f);
+        out.write(raw);
+        out.close();
+    }
+
+    private static void deleteTree(File f) {
+        if (f.isDirectory()) {
+            File[] kids = f.listFiles();
+            if (kids != null)
+                for (File k : kids) deleteTree(k);
+        }
+        f.delete();
+    }
+
+    private Map<String, Object> treeCkptManifest(
+            File dir) {
+        try {
+            String text = new String(readBytes(
+                new File(dir, "manifest.json")),
+                StandardCharsets.UTF_8);
+            Object v = Json.parse(text);
+            if (v instanceof Map) return Json.obj(v);
+        } catch (Exception e) { }
+        return null;
+    }
+
+    private static String treeCkptSummaryJson(
+            Map<String, Object> m) {
+        return "{\"id\":"
+            + Json.quote(Json.str(m, "id", ""))
+            + ",\"runId\":"
+            + Json.quote(Json.str(m, "runId", ""))
+            + ",\"task\":"
+            + Json.quote(Json.str(m, "task", ""))
+            + ",\"label\":"
+            + Json.quote(Json.str(m, "label", ""))
+            + ",\"createdAt\":"
+            + Json.quote(Json.str(m, "createdAt", ""))
+            + ",\"files\":"
+            + Json.num(m, "fileCount", 0)
+            + ",\"bytes\":"
+            + (long) Json.numd(m, "totalBytes", 0)
+            + ",\"workspace\":"
+            + Json.quote(Json.str(m, "workspace", ""))
+            + "}";
+    }
+
+    private List<Map<String, Object>> treeCkptEntries() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        File root = treeCkptRoot();
+        File[] kids = root.listFiles();
+        if (kids == null) return out;
+        for (File d : kids) {
+            if (!d.isDirectory()) continue;
+            Map<String, Object> m = treeCkptManifest(d);
+            if (m != null && "ghostide-tree-checkpoint"
+                    .equals(Json.str(m, "kind", "")))
+                out.add(m);
+        }
+        Collections.sort(out,
+            new Comparator<Map<String, Object>>() {
+                @Override public int compare(
+                        Map<String, Object> a,
+                        Map<String, Object> b) {
+                    double ta = Json.numd(a, "createdTs", 0);
+                    double tb = Json.numd(b, "createdTs", 0);
+                    return ta < tb ? 1 : (ta > tb ? -1 : 0);
+                }
+            });
+        return out;
+    }
+
+    private void treeCkptPrune() {
+        List<Map<String, Object>> entries =
+            treeCkptEntries();
+        long cutoff = System.currentTimeMillis()
+            - TREE_CKPT_KEEP_MS;
+        for (int i = 0; i < entries.size(); i++) {
+            Map<String, Object> m = entries.get(i);
+            long ts = (long) (Json.numd(m, "createdTs", 0)
+                * 1000);
+            if (i < TREE_CKPT_KEEP || ts >= cutoff)
+                continue;
+            deleteTree(new File(treeCkptRoot(),
+                Json.str(m, "id", "")));
+        }
+    }
+
+    /* Returns the summary JSON on success, or a
+       skip JSON object string (starting with
+       "{\"skipped\"") when the tree is over the cap.
+       Throws on real IO errors. */
+    private String treeCkptCreate(String runId,
+            String task, String label) throws IOException {
+        List<File> files = treeCkptWalk();
+        long total = 0;
+        for (File f : files) total += f.length();
+        if (total > TREE_CKPT_CAP_BYTES) {
+            return "{\"skipped\":\"too-large\""
+                + ",\"totalBytes\":" + total
+                + ",\"capBytes\":" + TREE_CKPT_CAP_BYTES
+                + "}";
+        }
+        File root = treeCkptRoot();
+        root.mkdirs();
+        long now = System.currentTimeMillis();
+        java.text.SimpleDateFormat stampFmt =
+            new java.text.SimpleDateFormat(
+                "yyyyMMdd-HHmmss", java.util.Locale.US);
+        java.text.SimpleDateFormat isoFmt =
+            new java.text.SimpleDateFormat(
+                "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                java.util.Locale.US);
+        isoFmt.setTimeZone(java.util.TimeZone
+            .getTimeZone("UTC"));
+        byte[] rnd = new byte[3];
+        new java.security.SecureRandom().nextBytes(rnd);
+        String ckid = "tckpt-" + stampFmt.format(
+            new java.util.Date(now)) + "-"
+            + String.format("%02x%02x%02x",
+                rnd[0], rnd[1], rnd[2]);
+        File tmp = new File(root, ".tmp-" + ckid);
+        File dest = new File(root, ckid);
+        StringBuilder fb = new StringBuilder();
+        long copied = 0;
+        int count = 0;
+        try {
+            new File(tmp, "files").mkdirs();
+            for (File f : files) {
+                byte[] raw = readBytes(f);
+                copied += raw.length;
+                if (copied > TREE_CKPT_CAP_BYTES) {
+                    deleteTree(tmp);
+                    return "{\"skipped\":\"too-large\""
+                        + ",\"totalBytes\":" + copied
+                        + ",\"capBytes\":"
+                        + TREE_CKPT_CAP_BYTES + "}";
+                }
+                String rel = treeCkptRel(f);
+                File tgt = new File(
+                    new File(tmp, "files"), rel);
+                if (tgt.getParentFile() != null)
+                    tgt.getParentFile().mkdirs();
+                writeBytes(tgt, raw);
+                if (count > 0) fb.append(',');
+                fb.append("{\"path\":")
+                  .append(Json.quote(rel))
+                  .append(",\"size\":").append(raw.length)
+                  .append(",\"sha256\":")
+                  .append(Json.quote(sha256Hex(raw)))
+                  .append('}');
+                count++;
+            }
+            if (task.length() > 500)
+                task = task.substring(0, 500);
+            String manifest = "{"
+                + "\"kind\":\"ghostide-tree-checkpoint\""
+                + ",\"version\":1"
+                + ",\"id\":" + Json.quote(ckid)
+                + ",\"runId\":" + Json.quote(runId)
+                + ",\"task\":" + Json.quote(task)
+                + ",\"label\":" + Json.quote(label)
+                + ",\"createdAt\":"
+                + Json.quote(isoFmt.format(
+                    new java.util.Date(now)))
+                + ",\"createdTs\":"
+                + (now / 1000.0)
+                + ",\"workspace\":"
+                + Json.quote(workspace.getPath())
+                + ",\"fileCount\":" + count
+                + ",\"totalBytes\":" + copied
+                + ",\"files\":[" + fb + "]}";
+            writeBytes(new File(tmp, "manifest.json"),
+                manifest.getBytes(StandardCharsets.UTF_8));
+            if (!tmp.renameTo(dest)) {
+                deleteTree(tmp);
+                throw new IOException(
+                    "checkpoint rename failed");
+            }
+        } catch (IOException e) {
+            deleteTree(tmp);
+            throw e;
+        }
+        treeCkptPrune();
+        Map<String, Object> m = treeCkptManifest(dest);
+        return treeCkptSummaryJson(m);
+    }
+
+    private Map<String, Object> treeCkptLoad(
+            String ckid) throws IOException {
+        if (ckid == null || !ckid.matches(
+                "tckpt-\\d{8}-\\d{6}-[0-9a-f]{6}"))
+            throw new IOException("bad checkpoint id");
+        Map<String, Object> m = treeCkptManifest(
+            new File(treeCkptRoot(), ckid));
+        if (m == null || !"ghostide-tree-checkpoint"
+                .equals(Json.str(m, "kind", "")))
+            throw new IOException("no such checkpoint");
+        return m;
+    }
+
+    /* {changed, created, deleted} lists of rel paths. */
+    private List<List<String>> treeCkptDiff(
+            Map<String, Object> m) throws IOException {
+        Map<String, File> current =
+            new LinkedHashMap<>();
+        for (File f : treeCkptWalk())
+            current.put(treeCkptRel(f), f);
+        List<String> changed = new ArrayList<>();
+        List<String> created = new ArrayList<>();
+        List<String> deleted = new ArrayList<>();
+        Set<String> seen = new HashSet<String>();
+        List<Object> mfiles = m.get("files")
+            instanceof List
+            ? Json.arr(m.get("files"))
+            : new ArrayList<Object>();
+        for (Object fo : mfiles) {
+            Map<String, Object> fm = Json.obj(fo);
+            String rel = Json.str(fm, "path", "");
+            seen.add(rel);
+            File p = current.get(rel);
+            if (p == null) {
+                deleted.add(rel);
+                continue;
+            }
+            byte[] raw = readBytes(p);
+            if (raw.length != (long) Json.numd(
+                        fm, "size", -1)
+                    || !sha256Hex(raw).equals(
+                        Json.str(fm, "sha256", "")))
+                changed.add(rel);
+        }
+        for (String rel : current.keySet())
+            if (!seen.contains(rel)) created.add(rel);
+        Collections.sort(changed);
+        Collections.sort(created);
+        Collections.sort(deleted);
+        List<List<String>> out = new ArrayList<>();
+        out.add(changed);
+        out.add(created);
+        out.add(deleted);
+        return out;
+    }
+
+    private int[] treeCkptApply(File ckptDir,
+            Map<String, Object> m) throws IOException {
+        File stored = new File(ckptDir, "files");
+        List<List<String>> diff = treeCkptDiff(m);
+        List<Object> mfiles = m.get("files")
+            instanceof List
+            ? Json.arr(m.get("files"))
+            : new ArrayList<Object>();
+        for (Object fo : mfiles) {
+            Map<String, Object> fm = Json.obj(fo);
+            String rel = Json.str(fm, "path", "");
+            byte[] raw = readBytes(
+                new File(stored, rel));
+            File tgt = safe(rel);
+            if (tgt.getParentFile() != null)
+                tgt.getParentFile().mkdirs();
+            File tmp = new File(tgt.getParentFile(),
+                "." + tgt.getName() + ".tckpt-tmp");
+            writeBytes(tmp, raw);
+            if (!tmp.renameTo(tgt)) {
+                writeBytes(tgt, raw);
+                tmp.delete();
+            }
+        }
+        for (String rel : diff.get(1)) {
+            try { safe(rel).delete(); }
+            catch (Exception e) { }
+        }
+        Set<String> keepDirs = new HashSet<String>();
+        for (Object fo : mfiles) {
+            String rel = Json.str(Json.obj(fo),
+                "path", "");
+            String[] parts = rel.split("/");
+            StringBuilder acc = new StringBuilder();
+            for (int i = 0; i < parts.length - 1; i++) {
+                if (i > 0) acc.append('/');
+                acc.append(parts[i]);
+                keepDirs.add(acc.toString());
+            }
+        }
+        List<String> cand = new ArrayList<>();
+        for (String rel : diff.get(1)) {
+            String[] parts = rel.split("/");
+            StringBuilder acc = new StringBuilder();
+            for (int i = 0; i < parts.length - 1; i++) {
+                if (i > 0) acc.append('/');
+                acc.append(parts[i]);
+                if (!cand.contains(acc.toString()))
+                    cand.add(acc.toString());
+            }
+        }
+        Collections.sort(cand, new Comparator<String>() {
+            @Override public int compare(String a,
+                    String b) {
+                return b.length() - a.length();
+            }
+        });
+        for (String rel : cand) {
+            if (keepDirs.contains(rel)) continue;
+            new File(workspace, rel).delete();
+        }
+        return new int[]{diff.get(0).size(),
+            diff.get(1).size(), diff.get(2).size()};
+    }
+
+    private String treeCkptRestore(String ckid)
+            throws IOException {
+        Map<String, Object> m = treeCkptLoad(ckid);
+        File dir = new File(treeCkptRoot(), ckid);
+        List<Object> mfiles = m.get("files")
+            instanceof List
+            ? Json.arr(m.get("files"))
+            : new ArrayList<Object>();
+        // Integrity gate: every stored byte must
+        // match the manifest before the tree is
+        // touched at all.
+        for (Object fo : mfiles) {
+            Map<String, Object> fm = Json.obj(fo);
+            String rel = Json.str(fm, "path", "");
+            byte[] raw;
+            try {
+                raw = readBytes(new File(
+                    new File(dir, "files"), rel));
+            } catch (Exception e) {
+                throw new IOException(
+                    "checkpoint is damaged (missing "
+                    + rel + "); nothing was restored");
+            }
+            if (raw.length != (long) Json.numd(
+                        fm, "size", -1)
+                    || !sha256Hex(raw).equals(
+                        Json.str(fm, "sha256", "")))
+                throw new IOException(
+                    "checkpoint is damaged (hash "
+                    + "mismatch on " + rel
+                    + "); nothing was restored");
+        }
+        String safetyJson = treeCkptCreate("restore",
+            "pre-restore safety checkpoint",
+            "pre-restore");
+        if (safetyJson.startsWith("{\"skipped\""))
+            throw new IOException(
+                "restore refused: the safety "
+                + "checkpoint of the current state "
+                + "could not be taken (too-large)");
+        Map<String, Object> safety = Json.obj(
+            Json.parse(safetyJson));
+        String safetyId = Json.str(safety, "id", "");
+        int[] counts;
+        try {
+            counts = treeCkptApply(dir, m);
+        } catch (Exception e) {
+            try {
+                Map<String, Object> sm =
+                    treeCkptLoad(safetyId);
+                treeCkptApply(new File(treeCkptRoot(),
+                    safetyId), sm);
+            } catch (Exception e2) {
+                throw new IOException(
+                    "restore failed (" + msg(e)
+                    + ") and the rollback also "
+                    + "failed; the pre-restore "
+                    + "checkpoint " + safetyId
+                    + " holds the prior state");
+            }
+            throw new IOException(
+                "restore failed (" + msg(e)
+                + "); the tree was rolled back from "
+                + "the pre-restore checkpoint");
+        }
+        return "{\"checkpoint\":" + Json.quote(ckid)
+            + ",\"safetyCheckpoint\":"
+            + Json.quote(safetyId)
+            + ",\"reverted\":" + counts[0]
+            + ",\"deleted\":" + counts[1]
+            + ",\"broughtBack\":" + counts[2] + "}";
     }
 
     private File safe(String rel) throws IOException {
