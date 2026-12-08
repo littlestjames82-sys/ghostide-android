@@ -19,6 +19,13 @@ body {
   font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
   background: var(--bg); color: #e6e6e6; display: flex; flex-direction: column;
   height: 100vh; height: 100dvh; /* dvh tracks the on-screen keyboard */
+  /* v3.35.0: edge-to-edge (the shell opts in natively) -
+     the page's top strip is the status-bar inset, applied
+     once here on body so the error banner, header and
+     every panel below inherit the clearance. 0 wherever
+     the window is not edge-to-edge. Bottom stays with
+     the chat bar's own safe-area padding (no double). */
+  padding-top: env(safe-area-inset-top, 0px);
 }
 header {
   display: flex; align-items: center; gap: 16px; padding: 8px 14px;

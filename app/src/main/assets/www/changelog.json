@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.35.0",
+   "date": "Dec 8, 2026",
+   "goal": "Android platform pass (Material You icon, edge-to-edge, predictive back)",
+   "summary": "Both trains bumped together per check_versions.py: 3.34.0 -> 3.35.0, Android versionCode 233 -> 234; the five Python health-version pins moved to 3.35.0, the cycle1 update-feed fixture moved ahead one train to 3.36.0, an"
+  },
+  {
    "version": "3.34.0",
    "date": "Dec 8, 2026",
    "goal": "Cold start + bundle diet (lazy language packs)",

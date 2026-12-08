@@ -24,6 +24,7 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
 import android.webkit.WebChromeClient;
@@ -119,6 +120,36 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        /* v3.35.0 platform pass, part 1: edge-to-edge.
+           Android 15 (targetSdk 35+) enforces it; opting
+           in explicitly on API 30+ makes every modern
+           device behave the same. Content now draws
+           behind the system bars, and each surface takes
+           responsibility for the insets: the native
+           screens get system-bar padding through the
+           setContentView override below, and the WebView
+           page handles its own through CSS safe-area
+           insets (style.css body top; the chat bar
+           already carried the bottom one). The IME insets
+           are deliberately NOT consumed or padded here:
+           the v3.30 keyboard behaviour rides on
+           visualViewport and must not double-shrink. */
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+        }
+        /* v3.35.0 platform pass, part 2: predictive back.
+           On API 33+ the framework dispatcher (with the
+           manifest opt-in) drives back so the gesture
+           animates; the decision itself is the shared
+           handleBackPressed() below. Older devices keep
+           onBackPressed(). */
+        if (Build.VERSION.SDK_INT >= 33) {
+            PlatformBack.register(this, new Runnable() {
+                @Override public void run() {
+                    if (!handleBackPressed()) finish();
+                }
+            });
+        }
         noteApprovalIntent(getIntent());
         handleShareIntent(getIntent());
         getWindow().setStatusBarColor(BG);
@@ -180,6 +211,50 @@ public class MainActivity extends Activity {
         }
         brain.free();
         super.onDestroy();
+    }
+
+    /* v3.35.0: every native screen installed through
+       setContentView gets system-bar inset padding on
+       top of its own padding, so under edge-to-edge the
+       download / model / message screens never slide
+       under the status or navigation bars. The WebView
+       is the one exception: it is skipped on purpose -
+       the page applies CSS safe-area insets itself, and
+       padding the WebView too would double-apply them
+       (and IME insets are never touched here, so the
+       v3.30 visualViewport keyboard behaviour is
+       unchanged). The insets are returned unconsumed so
+       dispatch continues to children as before. On
+       pre-edge-to-edge windows the system insets report
+       the laid-out values and the listener simply keeps
+       the screens clear the same way. */
+    @Override
+    public void setContentView(View view) {
+        super.setContentView(view);
+        if (view != null && view != webView) {
+            applySystemBarPadding(view);
+        }
+    }
+
+    private void applySystemBarPadding(final View view) {
+        final int baseL = view.getPaddingLeft();
+        final int baseT = view.getPaddingTop();
+        final int baseR = view.getPaddingRight();
+        final int baseB = view.getPaddingBottom();
+        view.setOnApplyWindowInsetsListener(
+            new View.OnApplyWindowInsetsListener() {
+                @Override
+                public WindowInsets onApplyWindowInsets(
+                        View v, WindowInsets insets) {
+                    v.setPadding(
+                        baseL + insets.getSystemWindowInsetLeft(),
+                        baseT + insets.getSystemWindowInsetTop(),
+                        baseR + insets.getSystemWindowInsetRight(),
+                        baseB + insets.getSystemWindowInsetBottom());
+                    return insets;
+                }
+            });
+        view.requestApplyInsets();
     }
 
     // ---------------- screens ----------------
@@ -2396,17 +2471,33 @@ public class MainActivity extends Activity {
         return readAll(new FileInputStream(f));
     }
 
-    @Override
-    public void onBackPressed() {
+    /* v3.35.0: the back decision, shared by the legacy
+       onBackPressed() (pre-API 33) and the predictive-
+       back callback (PlatformBack, API 33+ with the
+       manifest opt-in). In-app steps happen first -
+       help returns to the IDE, then the WebView's own
+       history (page/panel navigation) - and false means
+       "at the root": the caller exits (super.onBackPressed
+       on the legacy path, finish() on the dispatcher
+       path, which is the platform's own default there).
+       The web layer registers no back interception of
+       its own; its contribution to back is exactly the
+       WebView history this reads. */
+    private boolean handleBackPressed() {
         if (inHelp) {
             inHelp = false;
-            if (brain.isLoaded()) { startIde(); return; }
+            if (brain.isLoaded()) { startIde(); return true; }
         }
         if (webView != null && webView.canGoBack() && !inHelp) {
             webView.goBack();
-            return;
+            return true;
         }
-        super.onBackPressed();
+        return false;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (!handleBackPressed()) super.onBackPressed();
     }
 
     // ---------------- workspace seeding ----------------

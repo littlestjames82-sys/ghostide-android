@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="233"
-    android:versionName="3.34.0"
+    android:versionCode="234"
+    android:versionName="3.35.0"
     package="com.ghostide.app">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -34,6 +34,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.GhostIDE"
         android:hardwareAccelerated="true"
+        android:enableOnBackInvokedCallback="true"
         android:usesCleartextTraffic="true">
 
         <activity

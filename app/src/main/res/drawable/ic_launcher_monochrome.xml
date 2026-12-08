@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v3.35.0: Material You themed-icon layer. A single-color
+     silhouette of the ghost glyph (same proportions as
+     make_icons.py: body 0.28-0.72 x, 0.22-0.78 y of the
+     108dp adaptive canvas, three scallop cuts along the
+     bottom). Android 13+ tints this shape with the
+     wallpaper palette; the fill color here is ignored -
+     only the alpha shape is read. Eyes are deliberately
+     NOT cut: a themed icon is one silhouette. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M30.24,84.24 L30.24,47.52 A23.76,23.76 0 0,1 77.76,47.52 L77.76,84.24 A7.92,7.92 0 0,0 61.92,84.24 A7.92,7.92 0 0,0 46.08,84.24 A7.92,7.92 0 0,0 30.24,84.24 Z" />
+</vector>

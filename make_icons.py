@@ -53,3 +53,50 @@ for dpi, size in SIZES.items():
     draw_icon(size, False).save(out / "ic_launcher.png")
     draw_icon(size, True).save(out / "ic_launcher_round.png")
     print(dpi, size, "ok")
+
+
+# v3.35.0: adaptive-icon foreground layer. Same ghost glyph,
+# same proportions as draw_icon, but on transparency: the
+# adaptive background (@color/ic_launcher_background) shows
+# through the wave cuts and the eyes, exactly as the DARK
+# fill reads on the legacy PNGs. The adaptive canvas is
+# 108dp, so the per-density sizes are 108/162/216/324/432.
+# Alpha comes from a mask (body white, waves + eyes black)
+# so the cuts are truly transparent regardless of how PIL
+# blends RGBA draws.
+FG_SIZES = {"mdpi": 108, "hdpi": 162, "xhdpi": 216,
+            "xxhdpi": 324, "xxxhdpi": 432}
+
+
+def draw_foreground(size):
+    s = size * SS
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    mask = Image.new("L", (s, s), 0)
+    md = ImageDraw.Draw(mask)
+    gx0, gy0, gx1, gy1 = s * 0.28, s * 0.22, s * 0.72, s * 0.78
+    for dr in (d, md):
+        fill = LIGHT if dr is d else 255
+        dr.pieslice([gx0, gy0, gx1, gy0 + (gx1 - gx0)],
+                    start=180, end=0, fill=fill)
+        dr.rectangle([gx0, gy0 + (gx1 - gx0) / 2, gx1, gy1],
+                     fill=fill)
+    wave_r = (gx1 - gx0) / 6.0
+    for i in range(3):
+        cx = gx0 + wave_r * (1 + 2 * i)
+        md.ellipse([cx - wave_r, gy1 - wave_r,
+                    cx + wave_r, gy1 + wave_r], fill=0)
+    er = s * 0.045
+    for ex in (s * 0.42, s * 0.58):
+        ey = s * 0.44
+        md.ellipse([ex - er, ey - er * 1.3,
+                    ex + er, ey + er * 1.3], fill=0)
+    img.putalpha(mask)
+    return img.resize((size, size), Image.LANCZOS)
+
+
+for dpi, size in FG_SIZES.items():
+    out = RES / f"mipmap-{dpi}"
+    out.mkdir(parents=True, exist_ok=True)
+    draw_foreground(size).save(out / "ic_launcher_foreground.png")
+    print(dpi, size, "foreground ok")

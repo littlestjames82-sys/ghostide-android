@@ -3,4 +3,8 @@
     <color name="primary_dark">#173D27</color>
     <color name="accent">#7BD88F</color>
     <color name="background">#17181C</color>
+    <!-- v3.35.0: adaptive-icon background layer (the legacy
+         icons' dark fill, as a color so the adaptive +
+         monochrome layers can sit on it). -->
+    <color name="ic_launcher_background">#17181C</color>
 </resources>
