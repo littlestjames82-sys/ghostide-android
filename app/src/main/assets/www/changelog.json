@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.50.0",
+   "date": "Dec 8, 2026",
+   "goal": "Ship-readiness audit",
+   "summary": "Ship check (Wave 3). A Tools panel that audits the CURRENT project before a release and reports a graded checklist - the release wizard's sibling: the wizard does the ceremony, this checks everything first. Nine items, e"
+  },
+  {
    "version": "3.49.0",
    "date": "Dec 8, 2026",
    "goal": "Release wizard",
