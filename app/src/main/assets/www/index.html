@@ -528,6 +528,7 @@ setTimeout(function () {
     <button id="toolPair">Pair mode</button>
     <button id="toolSync">LAN sync</button>
     <button id="toolDepHealth">Dependency health</button>
+    <button id="toolUtils">Dev utilities</button>
     <button id="toolBackup">Encrypted backup</button>
     <button id="toolApi">API client</button>
     <button id="toolReverse">Reverse engineering</button>
@@ -867,6 +868,111 @@ setTimeout(function () {
   <input id="snipName" aria-label="Name for a new snippet" type="text" placeholder="name for a new snippet">
   <button id="snipAdd">＋ Add from selection (or whole file)</button>
   <p class="dim">Tap a snippet to insert it at the cursor. Snippets live in this browser/app only.</p>
+</div>
+
+<div id="utilsPanel" class="hidden">
+  <div class="panel-head"><h3>🧰 Dev utilities</h3><button id="utilsClose" aria-label="Close dev utilities">✕</button></div>
+  <p class="dim">Five offline tools. Nothing you type here leaves the device.</p>
+  <div class="uTabs">
+    <button class="uTab active" data-u="regex" aria-label="Regex tester tool">Regex</button>
+    <button class="uTab" data-u="jwt" aria-label="JWT decoder tool">JWT</button>
+    <button class="uTab" data-u="b64" aria-label="Base64 and URL codec tool">Base64 / URL</button>
+    <button class="uTab" data-u="color" aria-label="Color and contrast tool">Color</button>
+    <button class="uTab" data-u="types" aria-label="JSON to types tool">JSON → types</button>
+  </div>
+  <div class="uSec" id="uSecRegex">
+    <label class="uLab">Pattern
+      <input id="uRxPattern" type="text" aria-label="Regular expression pattern" placeholder="(\d+)-([a-z]+)">
+    </label>
+    <label class="uLab">Flags
+      <input id="uRxFlags" type="text" aria-label="Regular expression flags" placeholder="gi">
+    </label>
+    <label class="uLab">Test text
+      <textarea id="uRxText" rows="4" aria-label="Regex test text" placeholder="12-ab 34-cd"></textarea>
+    </label>
+    <div id="uRxMsg" class="dim"></div>
+    <pre id="uRxHi" class="uOut" aria-label="Test text with matches highlighted"></pre>
+    <div id="uRxList"></div>
+    <details>
+      <summary>Token cheatsheet</summary>
+      <div id="uRxCheat" class="uCheatGrid"></div>
+    </details>
+    <div class="uActions">
+      <button class="uAct" data-u="regex" data-act="copy">Copy result</button>
+      <button class="uAct" data-u="regex" data-act="insert">Insert at cursor</button>
+      <button class="uAct" data-u="regex" data-act="newfile">New file</button>
+    </div>
+  </div>
+  <div class="uSec hidden" id="uSecJwt">
+    <label class="uLab">Token
+      <textarea id="uJwtIn" rows="3" aria-label="JWT token to decode" placeholder="eyJhbGciOi…"></textarea>
+    </label>
+    <p class="uWarn" id="uJwtNote"></p>
+    <div id="uJwtMsg" class="dim"></div>
+    <h5>Header</h5>
+    <pre id="uJwtHead" class="uOut" aria-label="Decoded JWT header"></pre>
+    <h5>Payload</h5>
+    <pre id="uJwtPayload" class="uOut" aria-label="Decoded JWT payload"></pre>
+    <div id="uJwtClaims"></div>
+    <div class="uActions">
+      <button class="uAct" data-u="jwt" data-act="copy">Copy payload</button>
+      <button class="uAct" data-u="jwt" data-act="insert">Insert at cursor</button>
+      <button class="uAct" data-u="jwt" data-act="newfile">New file</button>
+    </div>
+  </div>
+  <div class="uSec hidden" id="uSecB64">
+    <label class="uLab">Input
+      <textarea id="uB64In" rows="3" aria-label="Codec input" placeholder="Text to encode, or code to decode"></textarea>
+    </label>
+    <div class="uActions">
+      <button id="uB64Enc" aria-label="Base64 encode the input">Base64 encode</button>
+      <button id="uB64Dec" aria-label="Base64 decode the input">Base64 decode</button>
+      <button id="uUrlEnc" aria-label="URL encode the input">URL encode</button>
+      <button id="uUrlDec" aria-label="URL decode the input">URL decode</button>
+    </div>
+    <div id="uB64Msg" class="dim"></div>
+    <label class="uLab">Result
+      <textarea id="uB64Out" rows="3" aria-label="Codec result" placeholder="Result appears here"></textarea>
+    </label>
+    <div class="uActions">
+      <button class="uAct" data-u="b64" data-act="copy">Copy result</button>
+      <button class="uAct" data-u="b64" data-act="insert">Insert at cursor</button>
+      <button class="uAct" data-u="b64" data-act="newfile">New file</button>
+    </div>
+  </div>
+  <div class="uSec hidden" id="uSecColor">
+    <label class="uLab">Color A (foreground)
+      <span class="uColorRow"><input id="uColorA" type="text" aria-label="Color A in hex, rgb or hsl" placeholder="#3a7bd5"><input id="uColorAPick" type="color" aria-label="Pick color A" value="#3a7bd5"></span>
+    </label>
+    <label class="uLab">Color B (background, for contrast)
+      <span class="uColorRow"><input id="uColorB" type="text" aria-label="Color B in hex, rgb or hsl" placeholder="#ffffff"><input id="uColorBPick" type="color" aria-label="Pick color B" value="#ffffff"></span>
+    </label>
+    <div id="uColorMsg" class="dim"></div>
+    <div id="uColorOut"></div>
+    <div id="uColorPalette"></div>
+    <div id="uColorContrast"></div>
+    <div class="uActions">
+      <button class="uAct" data-u="color" data-act="copy">Copy report</button>
+      <button class="uAct" data-u="color" data-act="insert">Insert at cursor</button>
+      <button class="uAct" data-u="color" data-act="newfile">New file</button>
+    </div>
+  </div>
+  <div class="uSec hidden" id="uSecTypes">
+    <label class="uLab">JSON
+      <textarea id="uTypesIn" rows="5" aria-label="JSON to generate types from" placeholder="{&quot;name&quot;: &quot;Ada&quot;, &quot;age&quot;: 36}"></textarea>
+    </label>
+    <div class="uTabs">
+      <button class="uTypesTab active" data-t="ts" aria-label="Show TypeScript interfaces">TypeScript</button>
+      <button class="uTypesTab" data-t="py" aria-label="Show Python dataclasses">Python</button>
+    </div>
+    <div id="uTypesMsg" class="dim"></div>
+    <pre id="uTypesOut" class="uOut" aria-label="Generated types"></pre>
+    <div class="uActions">
+      <button class="uAct" data-u="types" data-act="copy">Copy result</button>
+      <button class="uAct" data-u="types" data-act="insert">Insert at cursor</button>
+      <button class="uAct" data-u="types" data-act="newfile">New file</button>
+    </div>
+  </div>
 </div>
 
 <div id="previewPanel" class="hidden">

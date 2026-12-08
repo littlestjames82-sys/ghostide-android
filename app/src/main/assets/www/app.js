@@ -15524,6 +15524,7 @@ var I18N = {
   toolPair: { en: "Pair mode", es: "Modo en pareja" },
   toolSync: { en: "LAN sync", es: "Sincronizaci\xF3n LAN" },
   toolDepHealth: { en: "Dependency health", es: "Salud de dependencias" },
+  toolUtils: { en: "Dev utilities", es: "Utilidades de desarrollo" },
   toolBackup: { en: "Encrypted backup", es: "Copia de seguridad cifrada" },
   toolApi: { en: "API client", es: "Cliente API" },
   toolDocs: { en: "Export docs site", es: "Exportar sitio de documentaci\xF3n" },
@@ -19005,6 +19006,7 @@ var COMMANDS = [
   { title: "Pair mode", run: () => $("toolPair").click() },
   { title: "LAN sync", run: () => $("toolSync").click() },
   { title: "Dependency health", run: () => $("toolDepHealth").click() },
+  { title: "Dev utilities", run: () => $("toolUtils").click() },
   { title: "Review changes (pre-commit)", run: () => $("gitReview").click() },
   { title: "Context lab", run: () => $("toolContext").click() },
   { title: "Reference docs", run: () => $("toolRefdocs").click() },
@@ -26684,7 +26686,8 @@ var A11Y_PANELS = [
   "previewPanel",
   "tasksPanel",
   "supervisionPanel",
-  "pluginPanel"
+  "pluginPanel",
+  "utilsPanel"
 ];
 var A11Y_ROW_CLASSES = [
   "findRow",
@@ -29465,6 +29468,1176 @@ window.__ghostPluginGallery = {
   pgRegisterCommands,
   pgLoadOutcome
 };
+var DU_REGEX_MAX_MATCHES = 1e3;
+var DU_REGEX_MAX_TEXT = 1e5;
+var DU_JWT_NOTE = "Decode only - signature NOT verified.";
+var DU_REGEX_CHEATSHEET = [
+  [".", "any character except newline"],
+  ["\\d", "digit (0-9)"],
+  ["\\D", "not a digit"],
+  ["\\w", "word character (a-z, A-Z, 0-9, _)"],
+  ["\\W", "not a word character"],
+  ["\\s", "whitespace"],
+  ["\\S", "not whitespace"],
+  ["^", "start of text (or line, flag m)"],
+  ["$", "end of text (or line, flag m)"],
+  ["*", "0 or more"],
+  ["+", "1 or more"],
+  ["?", "0 or 1 (also: lazy after a quantifier)"],
+  ["{n,m}", "between n and m repeats"],
+  ["[...]", "character set"],
+  ["[^...]", "negated set"],
+  ["(a|b)", "group: a or b"],
+  ["(?:...)", "non-capturing group"],
+  ["(?<name>...)", "named group"],
+  ["\\b", "word boundary"],
+  ["(?=...)", "lookahead"],
+  ["(?<=...)", "lookbehind"]
+];
+function duRegexRisky(pattern) {
+  return /\([^()]*[+*][^()]*\)\s*(?:[*+]|\{)/.test(
+    String(pattern || "")
+  );
+}
+function duRegexTest(pattern, flags, text) {
+  const out = {
+    ok: false,
+    error: null,
+    count: 0,
+    matches: [],
+    truncated: false,
+    textTruncated: false,
+    risky: false,
+    flagsUsed: ""
+  };
+  let src = String(text == null ? "" : text);
+  if (src.length > DU_REGEX_MAX_TEXT) {
+    src = src.slice(0, DU_REGEX_MAX_TEXT);
+    out.textTruncated = true;
+  }
+  let fl = String(flags == null ? "" : flags);
+  if (fl.indexOf("g") < 0) fl += "g";
+  let re;
+  try {
+    re = new RegExp(String(pattern == null ? "" : pattern), fl);
+  } catch (e) {
+    out.error = String(e && e.message ? e.message : e);
+    return out;
+  }
+  out.flagsUsed = fl;
+  out.risky = duRegexRisky(pattern);
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    const groups = [];
+    for (let i = 1; i < m.length; i++)
+      groups.push(m[i] === void 0 ? null : m[i]);
+    out.matches.push({
+      index: m.index,
+      text: m[0],
+      groups,
+      named: m.groups ? Object.assign({}, m.groups) : {}
+    });
+    if (out.matches.length >= DU_REGEX_MAX_MATCHES) {
+      out.truncated = true;
+      break;
+    }
+    if (m[0].length === 0) {
+      re.lastIndex++;
+      if (re.lastIndex > src.length) break;
+    }
+  }
+  out.count = out.matches.length;
+  out.ok = true;
+  return out;
+}
+var DU_B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function duUtf8Encode(text) {
+  const bytes = [];
+  const s = String(text);
+  for (let i = 0; i < s.length; i++) {
+    let cp = s.codePointAt(i);
+    if (cp > 65535) i++;
+    if (cp < 128) bytes.push(cp);
+    else if (cp < 2048) {
+      bytes.push(
+        192 | cp >> 6,
+        128 | cp & 63
+      );
+    } else if (cp < 65536) {
+      bytes.push(
+        224 | cp >> 12,
+        128 | cp >> 6 & 63,
+        128 | cp & 63
+      );
+    } else {
+      bytes.push(
+        240 | cp >> 18,
+        128 | cp >> 12 & 63,
+        128 | cp >> 6 & 63,
+        128 | cp & 63
+      );
+    }
+  }
+  return bytes;
+}
+function duUtf8Decode(bytes) {
+  let out = "";
+  let i = 0;
+  while (i < bytes.length) {
+    const b = bytes[i];
+    let cp, n;
+    if (b < 128) {
+      cp = b;
+      n = 1;
+    } else if ((b & 224) === 192) {
+      cp = b & 31;
+      n = 2;
+    } else if ((b & 240) === 224) {
+      cp = b & 15;
+      n = 3;
+    } else if ((b & 248) === 240) {
+      cp = b & 7;
+      n = 4;
+    } else return {
+      ok: false,
+      error: "Invalid UTF-8 lead byte 0x" + b.toString(16) + " at byte " + i
+    };
+    if (i + n > bytes.length)
+      return {
+        ok: false,
+        error: "Truncated UTF-8 sequence at byte " + i
+      };
+    for (let j = 1; j < n; j++) {
+      const cb = bytes[i + j];
+      if ((cb & 192) !== 128)
+        return {
+          ok: false,
+          error: "Invalid UTF-8 continuation byte at byte " + (i + j)
+        };
+      cp = cp << 6 | cb & 63;
+    }
+    out += String.fromCodePoint(cp);
+    i += n;
+  }
+  return { ok: true, value: out };
+}
+function duBytesToB64(bytes, urlSafe) {
+  let alpha = DU_B64_ALPHABET;
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += alpha[b0 >> 2];
+    out += alpha[(b0 & 3) << 4 | b1 >> 4];
+    out += i + 1 < bytes.length ? alpha[(b1 & 15) << 2 | b2 >> 6] : "=";
+    out += i + 2 < bytes.length ? alpha[b2 & 63] : "=";
+  }
+  if (urlSafe)
+    out = out.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return out;
+}
+function duB64ToBytes(text) {
+  let s = String(text == null ? "" : text).replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  if (/[^A-Za-z0-9+/=]/.test(s))
+    return {
+      ok: false,
+      error: "Character outside the base64 alphabet"
+    };
+  const padAt = s.indexOf("=");
+  if (padAt >= 0) {
+    if (!/^={1,2}$/.test(s.slice(padAt)))
+      return {
+        ok: false,
+        error: "Padding (=) is only allowed at the end"
+      };
+    s = s.slice(0, padAt);
+  }
+  if (s.length % 4 === 1)
+    return {
+      ok: false,
+      error: "Invalid base64 length"
+    };
+  const bytes = [];
+  let acc = 0, bits = 0;
+  for (let i = 0; i < s.length; i++) {
+    const v = DU_B64_ALPHABET.indexOf(s[i]);
+    acc = acc << 6 | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push(acc >> bits & 255);
+    }
+  }
+  return { ok: true, bytes };
+}
+function duB64Encode(text) {
+  return {
+    ok: true,
+    value: duBytesToB64(duUtf8Encode(text), false)
+  };
+}
+function duB64UrlEncode(text) {
+  return {
+    ok: true,
+    value: duBytesToB64(duUtf8Encode(text), true)
+  };
+}
+function duB64Decode(text) {
+  const d = duB64ToBytes(text);
+  if (!d.ok) return d;
+  return duUtf8Decode(d.bytes);
+}
+function duUrlEncode(text) {
+  try {
+    return {
+      ok: true,
+      value: encodeURIComponent(String(text))
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      error: String(e && e.message ? e.message : e)
+    };
+  }
+}
+function duUrlDecode(text) {
+  try {
+    return {
+      ok: true,
+      value: decodeURIComponent(String(text))
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      error: "Malformed percent-encoding: " + String(e && e.message ? e.message : e)
+    };
+  }
+}
+function duDurText(totalSeconds) {
+  let s = Math.max(0, Math.round(
+    Math.abs(Number(totalSeconds) || 0)
+  ));
+  const units = [
+    [31536e3, "y"],
+    [2592e3, "mo"],
+    [86400, "d"],
+    [3600, "h"],
+    [60, "m"],
+    [1, "s"]
+  ];
+  const parts = [];
+  for (const [size, label] of units) {
+    if (parts.length >= 2) break;
+    const v = Math.floor(s / size);
+    if (v > 0) {
+      parts.push(v + label);
+      s -= v * size;
+    }
+  }
+  return parts.length ? parts.join(" ") : "0s";
+}
+function duClaimInfo(key, sec, nowMs) {
+  const nowSec = Math.floor(nowMs / 1e3);
+  const info = {
+    key,
+    sec,
+    iso: new Date(sec * 1e3).toISOString(),
+    state: "",
+    rel: ""
+  };
+  if (key === "exp") {
+    if (sec <= nowSec) {
+      info.state = "expired";
+      info.rel = "expired " + duDurText(nowSec - sec) + " ago";
+    } else {
+      info.state = "valid";
+      info.rel = "expires in " + duDurText(sec - nowSec);
+    }
+  } else if (key === "nbf") {
+    if (sec > nowSec) {
+      info.state = "not yet valid";
+      info.rel = "valid in " + duDurText(sec - nowSec);
+    } else {
+      info.state = "valid";
+      info.rel = "became valid " + duDurText(nowSec - sec) + " ago";
+    }
+  } else {
+    info.state = "issued";
+    info.rel = sec <= nowSec ? "issued " + duDurText(nowSec - sec) + " ago" : "issued in " + duDurText(sec - nowSec);
+  }
+  return info;
+}
+function duJwtDecode(token, nowMs) {
+  const out = {
+    ok: false,
+    error: null,
+    note: DU_JWT_NOTE,
+    header: null,
+    payload: null,
+    headerText: "",
+    payloadText: "",
+    claims: [],
+    expired: null,
+    signaturePresent: false
+  };
+  const parts = String(token == null ? "" : token).trim().split(".");
+  if (parts.length !== 3) {
+    out.error = "A JWT has 3 dot-separated segments; this has " + parts.length + ".";
+    return out;
+  }
+  out.signaturePresent = parts[2].length > 0;
+  const decoded = [];
+  for (let i = 0; i < 2; i++) {
+    const bytes = duB64ToBytes(parts[i]);
+    if (!bytes.ok) {
+      out.error = (i === 0 ? "Header" : "Payload") + " segment: " + bytes.error;
+      return out;
+    }
+    const text = duUtf8Decode(bytes.bytes);
+    if (!text.ok) {
+      out.error = (i === 0 ? "Header" : "Payload") + " segment: " + text.error;
+      return out;
+    }
+    try {
+      decoded.push(JSON.parse(text.value));
+    } catch (e) {
+      out.error = (i === 0 ? "Header" : "Payload") + " segment is not JSON: " + String(e && e.message ? e.message : e);
+      return out;
+    }
+  }
+  out.header = decoded[0];
+  out.payload = decoded[1];
+  out.headerText = JSON.stringify(out.header, null, 2);
+  out.payloadText = JSON.stringify(out.payload, null, 2);
+  const now = typeof nowMs === "number" ? nowMs : Date.now();
+  if (out.payload && typeof out.payload === "object") {
+    for (const key of ["iat", "exp", "nbf"]) {
+      const v = out.payload[key];
+      if (typeof v === "number" && isFinite(v)) {
+        const info = duClaimInfo(key, v, now);
+        out.claims.push(info);
+        if (key === "exp")
+          out.expired = info.state === "expired";
+      }
+    }
+  }
+  out.ok = true;
+  return out;
+}
+function duParseColor(input) {
+  const bad = (error) => ({ ok: false, error });
+  if (typeof input !== "string")
+    return bad("Not a color string");
+  const s = input.trim().toLowerCase();
+  let m = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(s);
+  if (m) {
+    let h = m[1];
+    if (h.length === 3 || h.length === 4)
+      h = h.split("").map((c2) => c2 + c2).join("");
+    const c = {
+      r: parseInt(h.slice(0, 2), 16),
+      g: parseInt(h.slice(2, 4), 16),
+      b: parseInt(h.slice(4, 6), 16),
+      a: 1
+    };
+    if (h.length === 8)
+      c.a = parseInt(h.slice(6, 8), 16) / 255;
+    return { ok: true, color: c };
+  }
+  m = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*(0|1|0?\.\d+)\s*)?\)$/.exec(s);
+  if (m) {
+    const c = {
+      r: +m[1],
+      g: +m[2],
+      b: +m[3],
+      a: m[4] === void 0 ? 1 : parseFloat(m[4])
+    };
+    if (c.r > 255 || c.g > 255 || c.b > 255)
+      return bad("rgb channels must be 0-255");
+    return { ok: true, color: c };
+  }
+  m = /^hsla?\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)%\s*,\s*(\d+(?:\.\d+)?)%\s*(?:,\s*(0|1|0?\.\d+)\s*)?\)$/.exec(s);
+  if (m) {
+    const rgb = duHslToRgb(
+      parseFloat(m[1]),
+      parseFloat(m[2]),
+      parseFloat(m[3])
+    );
+    rgb.a = m[4] === void 0 ? 1 : parseFloat(m[4]);
+    return { ok: true, color: rgb };
+  }
+  return bad("Unrecognized color: " + input + " (use #hex, rgb() or hsl())");
+}
+function duHslToRgb(h, s, l) {
+  h = (h % 360 + 360) % 360;
+  s = Math.max(0, Math.min(100, s)) / 100;
+  l = Math.max(0, Math.min(100, l)) / 100;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(h / 60 % 2 - 1));
+  const m = l - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) {
+    r = c;
+    g = x;
+  } else if (h < 120) {
+    r = x;
+    g = c;
+  } else if (h < 180) {
+    g = c;
+    b = x;
+  } else if (h < 240) {
+    g = x;
+    b = c;
+  } else if (h < 300) {
+    r = x;
+    b = c;
+  } else {
+    r = c;
+    b = x;
+  }
+  return {
+    r: Math.round((r + m) * 255),
+    g: Math.round((g + m) * 255),
+    b: Math.round((b + m) * 255),
+    a: 1
+  };
+}
+function duRgbToHsl(r, g, b) {
+  r /= 255;
+  g /= 255;
+  b /= 255;
+  const hi = Math.max(r, g, b), lo = Math.min(r, g, b);
+  const l = (hi + lo) / 2;
+  if (hi === lo) return {
+    h: 0,
+    s: 0,
+    l: Math.round(l * 100)
+  };
+  const d = hi - lo;
+  const s = l > 0.5 ? d / (2 - hi - lo) : d / (hi + lo);
+  let h;
+  if (hi === r) h = (g - b) / d + (g < b ? 6 : 0);
+  else if (hi === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return {
+    h: Math.round(h * 60),
+    s: Math.round(s * 100),
+    l: Math.round(l * 100)
+  };
+}
+function duHexByte(n) {
+  return Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+}
+function duColorFormats(c) {
+  let hex = "#" + duHexByte(c.r) + duHexByte(c.g) + duHexByte(c.b);
+  if (c.a < 1) hex += duHexByte(c.a * 255);
+  const hsl = duRgbToHsl(c.r, c.g, c.b);
+  const rgb = c.a < 1 ? "rgba(" + c.r + ", " + c.g + ", " + c.b + ", " + Math.round(c.a * 100) / 100 + ")" : "rgb(" + c.r + ", " + c.g + ", " + c.b + ")";
+  const hslStr = c.a < 1 ? "hsla(" + hsl.h + ", " + hsl.s + "%, " + hsl.l + "%, " + Math.round(c.a * 100) / 100 + ")" : "hsl(" + hsl.h + ", " + hsl.s + "%, " + hsl.l + "%)";
+  return { hex, rgb, hsl: hslStr, hslParts: hsl };
+}
+function duLuminance(c) {
+  const v = [c.r, c.g, c.b].map((x) => {
+    const s = x / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+}
+function duContrastRatio(c1, c2) {
+  const l1 = duLuminance(c1), l2 = duLuminance(c2);
+  const hi = Math.max(l1, l2), lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+function duContrastReport(fgInput, bgInput) {
+  const fg = duParseColor(fgInput);
+  if (!fg.ok) return {
+    ok: false,
+    error: "First color: " + fg.error
+  };
+  const bg = duParseColor(bgInput);
+  if (!bg.ok) return {
+    ok: false,
+    error: "Second color: " + bg.error
+  };
+  const raw = duContrastRatio(fg.color, bg.color);
+  return {
+    ok: true,
+    fg: fg.color,
+    bg: bg.color,
+    fgFormats: duColorFormats(fg.color),
+    bgFormats: duColorFormats(bg.color),
+    ratio: Math.round(raw * 100) / 100,
+    aaNormal: raw >= 4.5,
+    aaLarge: raw >= 3,
+    aaaNormal: raw >= 7,
+    aaaLarge: raw >= 4.5
+  };
+}
+function duPalette(c) {
+  const mix = (target, f) => "#" + duHexByte(c.r + (target - c.r) * f) + duHexByte(c.g + (target - c.g) * f) + duHexByte(c.b + (target - c.b) * f);
+  return {
+    tints: [0.8, 0.6, 0.4, 0.2].map((f) => mix(255, f)),
+    base: duColorFormats(c).hex,
+    shades: [0.2, 0.4, 0.6, 0.8].map((f) => mix(0, f))
+  };
+}
+function duSchemaOf(v) {
+  if (v === null) return { t: "prim", name: "null" };
+  if (Array.isArray(v)) {
+    let elem = { t: "unknown" };
+    let first = true;
+    for (const item of v) {
+      const s = duSchemaOf(item);
+      elem = first ? s : duMergeSchema(elem, s);
+      first = false;
+    }
+    return { t: "array", elem };
+  }
+  switch (typeof v) {
+    case "string":
+      return { t: "prim", name: "string" };
+    case "boolean":
+      return { t: "prim", name: "boolean" };
+    case "number":
+      return {
+        t: "prim",
+        name: Number.isInteger(v) ? "int" : "float"
+      };
+    case "object": {
+      const props = [];
+      for (const k of Object.keys(v))
+        props.push({
+          name: k,
+          schema: duSchemaOf(v[k]),
+          optional: false
+        });
+      return { t: "object", props };
+    }
+  }
+  return { t: "unknown" };
+}
+function duSchemaSig(s) {
+  if (s.t === "prim") return "p:" + s.name;
+  if (s.t === "unknown") return "u";
+  if (s.t === "array")
+    return "a[" + duSchemaSig(s.elem) + "]";
+  if (s.t === "union")
+    return "U(" + s.parts.map(duSchemaSig).sort().join("|") + ")";
+  if (s.t === "object")
+    return "o{" + s.props.map((p) => p.name + (p.optional ? "?" : "") + ":" + duSchemaSig(p.schema)).join(",") + "}";
+  return "?";
+}
+function duMergeSchema(a, b) {
+  if (duSchemaSig(a) === duSchemaSig(b)) {
+    if (a.t === "object")
+      return duMergeObjects(a, b);
+    if (a.t === "array")
+      return {
+        t: "array",
+        elem: duMergeSchema(a.elem, b.elem)
+      };
+    return a;
+  }
+  if (a.t === "prim" && b.t === "prim" && (a.name === "int" && b.name === "float" || a.name === "float" && b.name === "int"))
+    return { t: "prim", name: "float" };
+  const parts = [];
+  const push = (s) => {
+    if (s.t === "union") {
+      s.parts.forEach(push);
+      return;
+    }
+    const oi = parts.findIndex((p) => p.t === "object");
+    if (s.t === "object" && oi >= 0) {
+      parts[oi] = duMergeObjects(parts[oi], s);
+      return;
+    }
+    if (!parts.some((p) => duSchemaSig(p) === duSchemaSig(s)))
+      parts.push(s);
+  };
+  push(a);
+  push(b);
+  if (parts.length === 1) return parts[0];
+  const hasFloat = parts.some((p) => p.t === "prim" && p.name === "float");
+  const kept = hasFloat ? parts.filter((p) => !(p.t === "prim" && p.name === "int")) : parts;
+  if (kept.length === 1) return kept[0];
+  return { t: "union", parts: kept };
+}
+function duMergeObjects(a, b) {
+  const props = a.props.map((p) => ({
+    name: p.name,
+    schema: p.schema,
+    optional: p.optional
+  }));
+  for (const bp of b.props) {
+    const hit = props.find((p) => p.name === bp.name);
+    if (hit) hit.schema = duMergeSchema(hit.schema, bp.schema);
+    else props.push({
+      name: bp.name,
+      schema: bp.schema,
+      optional: true
+    });
+  }
+  const bNames = new Set(b.props.map((p) => p.name));
+  for (const p of props)
+    if (!bNames.has(p.name)) p.optional = true;
+  return { t: "object", props };
+}
+function duPascal(name) {
+  const parts = String(name).split(/[^A-Za-z0-9]+/).filter(Boolean);
+  let out = parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join("");
+  if (!out) out = "Value";
+  if (/^[0-9]/.test(out)) out = "N" + out;
+  return out;
+}
+function duSingular(base) {
+  if (base.length > 1 && base.endsWith("s") && !base.endsWith("ss"))
+    return base.slice(0, -1);
+  return base + "Item";
+}
+function duNameTypes(root) {
+  const names = /* @__PURE__ */ new Map();
+  const used = /* @__PURE__ */ new Set();
+  const claim = (schema, candidate) => {
+    let name = candidate, n = 2;
+    while (used.has(name)) name = candidate + n++;
+    used.add(name);
+    names.set(schema, name);
+  };
+  if (root.t === "object") claim(root, "Root");
+  const queue = [root];
+  const seen = /* @__PURE__ */ new Set([root]);
+  const visit = (schema, propName) => {
+    const targets = [];
+    const collect = (s) => {
+      if (s.t === "object") targets.push(s);
+      else if (s.t === "array") collect(s.elem);
+      else if (s.t === "union")
+        s.parts.forEach(collect);
+    };
+    collect(schema);
+    for (const t of targets) {
+      if (!names.has(t)) {
+        let cand = duPascal(propName);
+        if (schema.t === "array")
+          cand = duSingular(cand);
+        claim(t, cand);
+      }
+      if (!seen.has(t)) {
+        seen.add(t);
+        queue.push(t);
+      }
+    }
+  };
+  while (queue.length) {
+    const cur = queue.shift();
+    if (cur.t === "object")
+      for (const p of cur.props) visit(p.schema, p.name);
+    else if (cur.t === "array") visit(cur.elem, "Item");
+    else if (cur.t === "union")
+      cur.parts.forEach((p) => visit(p, "Item"));
+  }
+  return names;
+}
+function duTsKey(name) {
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
+}
+function duTsType(s, names) {
+  switch (s.t) {
+    case "prim":
+      return s.name === "string" ? "string" : s.name === "boolean" ? "boolean" : s.name === "null" ? "null" : "number";
+    case "unknown":
+      return "unknown";
+    case "array": {
+      const inner = duTsType(s.elem, names);
+      return (s.elem.t === "union" ? "(" + inner + ")" : inner) + "[]";
+    }
+    case "union":
+      return s.parts.map((p) => duTsType(p, names)).join(" | ");
+    case "object":
+      return names.get(s);
+  }
+  return "unknown";
+}
+function duJsonToTs(root) {
+  const names = duNameTypes(root);
+  const chunks = [];
+  if (root.t === "object") {
+    const ordered = [root];
+    for (const s of names.keys())
+      if (s !== root && s.t === "object")
+        ordered.push(s);
+    for (const s of ordered) {
+      const lines = ["export interface " + names.get(s) + " {"];
+      for (const p of s.props)
+        lines.push("  " + duTsKey(p.name) + (p.optional ? "?" : "") + ": " + duTsType(p.schema, names) + ";");
+      lines.push("}");
+      chunks.push(lines.join("\n"));
+    }
+  } else {
+    chunks.push("export type Root = " + duTsType(root, names) + ";");
+    for (const s of names.keys()) {
+      if (s.t !== "object") continue;
+      const lines = ["export interface " + names.get(s) + " {"];
+      for (const p of s.props)
+        lines.push("  " + duTsKey(p.name) + (p.optional ? "?" : "") + ": " + duTsType(p.schema, names) + ";");
+      lines.push("}");
+      chunks.push(lines.join("\n"));
+    }
+  }
+  return chunks.join("\n\n");
+}
+var DU_PY_KEYWORDS = new Set("and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield True False None".split(" "));
+function duPyName(name) {
+  let out = String(name).replace(/[^A-Za-z0-9_]/g, "_");
+  if (!out) out = "field";
+  if (/^[0-9]/.test(out)) out = "_" + out;
+  if (DU_PY_KEYWORDS.has(out)) out += "_";
+  return out;
+}
+function duPyType(s, names, used) {
+  switch (s.t) {
+    case "prim":
+      if (s.name === "string") return "str";
+      if (s.name === "boolean") return "bool";
+      if (s.name === "null") return "None";
+      return s.name;
+    case "unknown":
+      used.add("Any");
+      return "Any";
+    case "array":
+      return "list[" + duPyType(s.elem, names, used) + "]";
+    case "union": {
+      const hasNull = s.parts.some((p) => p.t === "prim" && p.name === "null");
+      const rest = s.parts.filter((p) => !(p.t === "prim" && p.name === "null"));
+      if (hasNull && rest.length === 1) {
+        used.add("Optional");
+        return "Optional[" + duPyType(rest[0], names, used) + "]";
+      }
+      used.add("Union");
+      return "Union[" + s.parts.map((p) => duPyType(p, names, used)).join(", ") + "]";
+    }
+    case "object":
+      return names.get(s);
+  }
+  return "Any";
+}
+function duJsonToPython(root) {
+  const names = duNameTypes(root);
+  const used = /* @__PURE__ */ new Set();
+  const order = [];
+  const done = /* @__PURE__ */ new Set();
+  const emit = (s) => {
+    if (s.t === "object") {
+      if (done.has(s)) return;
+      done.add(s);
+      for (const p of s.props) emit(p.schema);
+      order.push(s);
+    } else if (s.t === "array") emit(s.elem);
+    else if (s.t === "union") s.parts.forEach(emit);
+  };
+  emit(root);
+  const chunks = [];
+  for (const s of order) {
+    const lines = [
+      "@dataclass",
+      "class " + names.get(s) + ":"
+    ];
+    const req = s.props.filter((p) => !p.optional);
+    const opt = s.props.filter((p) => p.optional);
+    if (!s.props.length) lines.push("    pass");
+    for (const p of req)
+      lines.push("    " + duPyName(p.name) + ": " + duPyType(p.schema, names, used));
+    for (const p of opt) {
+      let t = duPyType(p.schema, names, used);
+      const nullable = p.schema.t === "union" && p.schema.parts.some((x) => x.t === "prim" && x.name === "null");
+      const bareNull = p.schema.t === "prim" && p.schema.name === "null";
+      if (!nullable && !bareNull && !t.startsWith("Optional[")) {
+        used.add("Optional");
+        t = "Optional[" + t + "]";
+      }
+      lines.push("    " + duPyName(p.name) + ": " + t + " = None");
+    }
+    chunks.push(lines.join("\n"));
+  }
+  let alias = null;
+  if (root.t !== "object") {
+    alias = "Root = " + duPyType(root, names, used);
+    chunks.push(alias);
+  }
+  const imports = [];
+  if (order.length)
+    imports.push("from dataclasses import dataclass");
+  const typing = ["Any", "Optional", "Union"].filter((n) => used.has(n));
+  if (typing.length)
+    imports.push("from typing import " + typing.join(", "));
+  return (imports.length ? imports.join("\n") + "\n\n\n" : "") + chunks.join("\n\n\n");
+}
+function duJsonTypes(jsonText) {
+  let value;
+  try {
+    value = JSON.parse(String(jsonText));
+  } catch (e) {
+    return {
+      ok: false,
+      error: "Invalid JSON: " + String(e && e.message ? e.message : e)
+    };
+  }
+  const root = duSchemaOf(value);
+  return {
+    ok: true,
+    ts: duJsonToTs(root),
+    python: duJsonToPython(root)
+  };
+}
+window.__ghostDevUtils = {
+  DU_REGEX_MAX_MATCHES,
+  DU_REGEX_MAX_TEXT,
+  DU_JWT_NOTE,
+  DU_REGEX_CHEATSHEET,
+  duRegexTest,
+  duRegexRisky,
+  duJwtDecode,
+  duClaimInfo,
+  duDurText,
+  duB64Encode,
+  duB64UrlEncode,
+  duB64Decode,
+  duUrlEncode,
+  duUrlDecode,
+  duParseColor,
+  duColorFormats,
+  duLuminance,
+  duContrastRatio,
+  duContrastReport,
+  duPalette,
+  duHslToRgb,
+  duRgbToHsl,
+  duSchemaOf,
+  duJsonTypes,
+  duJsonToTs,
+  duJsonToPython,
+  duPascal,
+  duSingular,
+  duPyName,
+  duTsKey
+};
+var duState = {
+  tool: "regex",
+  results: {
+    regex: "",
+    jwt: "",
+    b64: "",
+    color: "",
+    types: ""
+  },
+  typesTab: "ts"
+};
+function duEl(tag, cls, text) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text != null) el.textContent = text;
+  return el;
+}
+function duMsg(id, text) {
+  const el = $(id);
+  if (el) el.textContent = text || "";
+}
+function duShowTool(name) {
+  duState.tool = name;
+  const names = [
+    "regex",
+    "jwt",
+    "b64",
+    "color",
+    "types"
+  ];
+  for (const n of names) {
+    const sec = $("uSec" + n.charAt(0).toUpperCase() + n.slice(1));
+    if (sec) sec.classList.toggle("hidden", n !== name);
+  }
+  document.querySelectorAll(".uTab").forEach((b) => b.classList.toggle(
+    "active",
+    b.getAttribute("data-u") === name
+  ));
+}
+function openUtils() {
+  hideTools();
+  $("utilsPanel").classList.remove("hidden");
+  duShowTool(duState.tool);
+}
+$("toolUtils").onclick = openUtils;
+$("utilsClose").onclick = () => $("utilsPanel").classList.add("hidden");
+document.querySelectorAll(".uTab").forEach((b) => b.addEventListener("click", () => duShowTool(b.getAttribute("data-u"))));
+async function duCopyResult(tool) {
+  const text = duState.results[tool] || "";
+  if (!text) {
+    alert("Nothing to copy yet.");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    alert("Result copied.");
+  } catch (e) {
+    alert("Copy failed: " + e.message);
+  }
+}
+function duInsertResult(tool) {
+  const text = duState.results[tool] || "";
+  if (!text) {
+    alert("Nothing to insert yet.");
+    return;
+  }
+  if (!view) {
+    alert("No editor is open.");
+    return;
+  }
+  const sel = view.state.selection.main;
+  view.dispatch({
+    changes: {
+      from: sel.from,
+      to: sel.to,
+      insert: text
+    },
+    selection: { anchor: sel.from + text.length }
+  });
+  $("utilsPanel").classList.add("hidden");
+  view.focus();
+}
+async function duNewFileResult(tool) {
+  const text = duState.results[tool] || "";
+  if (!text) {
+    alert("Nothing to save yet.");
+    return;
+  }
+  const sugg = {
+    regex: "regex-result.txt",
+    jwt: "jwt-payload.json",
+    b64: "codec-result.txt",
+    color: "color-report.txt",
+    types: duState.typesTab === "ts" ? "types.ts" : "types.py"
+  }[tool];
+  const name = prompt("New file name:", sugg);
+  if (!name) return;
+  const d = await postJson(
+    "/api/file",
+    { path: name, content: text }
+  );
+  if (d.error) {
+    alert(d.error);
+    return;
+  }
+  $("utilsPanel").classList.add("hidden");
+  await loadFiles();
+  openFile(name);
+}
+document.querySelectorAll(".uAct").forEach((b) => b.addEventListener("click", () => {
+  const tool = b.getAttribute("data-u");
+  const act = b.getAttribute("data-act");
+  if (act === "copy") duCopyResult(tool);
+  else if (act === "insert") duInsertResult(tool);
+  else if (act === "newfile") duNewFileResult(tool);
+}));
+function duRenderRegex() {
+  const r = duRegexTest(
+    $("uRxPattern").value,
+    $("uRxFlags").value,
+    $("uRxText").value
+  );
+  const list = $("uRxList");
+  list.textContent = "";
+  const hi = $("uRxHi");
+  hi.textContent = "";
+  if (!r.ok) {
+    duMsg("uRxMsg", "Invalid pattern: " + r.error);
+    duState.results.regex = "";
+    return;
+  }
+  let msg = r.count + (r.truncated ? "+ matches (stopped at the " + DU_REGEX_MAX_MATCHES + "-match cap)" : " match" + (r.count === 1 ? "" : "es"));
+  if (r.textTruncated)
+    msg += " - test text truncated to " + DU_REGEX_MAX_TEXT + " characters";
+  if (r.risky)
+    msg += " - warning: nested quantifiers can backtrack catastrophically; keep the test text small";
+  duMsg("uRxMsg", msg);
+  const text = $("uRxText").value.slice(0, DU_REGEX_MAX_TEXT);
+  let pos = 0;
+  for (const m of r.matches) {
+    if (m.index > pos)
+      hi.appendChild(document.createTextNode(
+        text.slice(pos, m.index)
+      ));
+    const mark = duEl("mark", null, m.text);
+    hi.appendChild(mark);
+    pos = m.index + m.text.length;
+    const parts = ["#" + (r.matches.indexOf(m) + 1) + " [" + m.index + "] " + JSON.stringify(m.text)];
+    m.groups.forEach((g, i) => parts.push(
+      "group " + (i + 1) + ": " + (g === null ? "(did not participate)" : JSON.stringify(g))
+    ));
+    for (const k of Object.keys(m.named))
+      parts.push("named " + k + ": " + JSON.stringify(m.named[k]));
+    list.appendChild(duEl(
+      "div",
+      "uRow",
+      parts.join("  ")
+    ));
+  }
+  if (pos < text.length)
+    hi.appendChild(document.createTextNode(
+      text.slice(pos)
+    ));
+  if (!r.matches.length)
+    hi.textContent = text;
+  duState.results.regex = r.matches.map((m, i) => "#" + (i + 1) + " [" + m.index + "] " + JSON.stringify(m.text) + (m.groups.length ? "  groups: " + m.groups.map((g) => g === null ? "(none)" : JSON.stringify(g)).join(", ") : "")).join("\n");
+}
+["uRxPattern", "uRxFlags", "uRxText"].forEach((id) => $(id).addEventListener("input", duRenderRegex));
+(function duCheatRender() {
+  const grid = $("uRxCheat");
+  for (const [tok, meaning] of DU_REGEX_CHEATSHEET) {
+    grid.appendChild(duEl("span", "uTok", tok));
+    grid.appendChild(duEl("span", null, meaning));
+  }
+})();
+function duRenderJwt() {
+  duMsg("uJwtNote", DU_JWT_NOTE);
+  const r = duJwtDecode(
+    $("uJwtIn").value,
+    Date.now()
+  );
+  const claims = $("uJwtClaims");
+  claims.textContent = "";
+  if (!r.ok) {
+    $("uJwtHead").textContent = "";
+    $("uJwtPayload").textContent = "";
+    duMsg("uJwtMsg", $("uJwtIn").value.trim() ? "Could not decode: " + r.error : "");
+    duState.results.jwt = "";
+    return;
+  }
+  duMsg("uJwtMsg", "Signature segment: " + (r.signaturePresent ? "present" : "empty") + " - not checked (decode only).");
+  $("uJwtHead").textContent = r.headerText;
+  $("uJwtPayload").textContent = r.payloadText;
+  for (const c of r.claims)
+    claims.appendChild(duEl(
+      "div",
+      "uRow",
+      c.key + " = " + c.sec + "  (" + c.iso + ")  " + c.rel
+    ));
+  if (!r.claims.length)
+    claims.appendChild(duEl(
+      "div",
+      "uRow",
+      "No iat / exp / nbf time claims in the payload."
+    ));
+  duState.results.jwt = r.payloadText;
+}
+$("uJwtIn").addEventListener("input", duRenderJwt);
+function duRenderCodec(kind) {
+  const input = $("uB64In").value;
+  const r = kind === "b64e" ? duB64Encode(input) : kind === "b64d" ? duB64Decode(input) : kind === "urle" ? duUrlEncode(input) : duUrlDecode(input);
+  if (!r.ok) {
+    duMsg("uB64Msg", "Error: " + r.error);
+    return;
+  }
+  $("uB64Out").value = r.value;
+  duState.results.b64 = r.value;
+  duMsg("uB64Msg", "");
+}
+$("uB64Enc").onclick = () => duRenderCodec("b64e");
+$("uB64Dec").onclick = () => duRenderCodec("b64d");
+$("uUrlEnc").onclick = () => duRenderCodec("urle");
+$("uUrlDec").onclick = () => duRenderCodec("urld");
+function duRenderColor() {
+  const out = $("uColorOut");
+  out.textContent = "";
+  const pal = $("uColorPalette");
+  pal.textContent = "";
+  const a = duParseColor($("uColorA").value);
+  if (!a.ok) {
+    duMsg("uColorMsg", $("uColorA").value.trim() ? "Color A: " + a.error : "");
+    duState.results.color = "";
+    return;
+  }
+  duMsg("uColorMsg", "");
+  const fa = duColorFormats(a.color);
+  $("uColorAPick").value = fa.hex.slice(0, 7);
+  const lines = ["A: " + fa.hex + "  " + fa.rgb + "  " + fa.hsl];
+  const sw = duEl("span", "uSwatch");
+  sw.style.background = fa.hex;
+  sw.title = fa.hex;
+  out.appendChild(sw);
+  out.appendChild(duEl(
+    "span",
+    null,
+    " A  " + fa.hex + " \xB7 " + fa.rgb + " \xB7 " + fa.hsl
+  ));
+  out.appendChild(document.createElement("br"));
+  const palette = duPalette(a.color);
+  const all = palette.tints.concat(
+    [palette.base],
+    palette.shades
+  );
+  for (const hex of all) {
+    const s = duEl("span", "uSwatch");
+    s.style.background = hex;
+    s.title = hex;
+    pal.appendChild(s);
+  }
+  pal.appendChild(duEl(
+    "div",
+    "dim",
+    "Tints -> base -> shades: " + all.join("  ")
+  ));
+  lines.push("Palette: " + all.join(" "));
+  const rep = duContrastReport(
+    $("uColorA").value,
+    $("uColorB").value
+  );
+  const con = $("uColorContrast");
+  con.textContent = "";
+  if (rep.ok) {
+    const fb = duColorFormats(rep.bg);
+    $("uColorBPick").value = fb.hex.slice(0, 7);
+    const yn = (b) => b ? "PASS" : "fail";
+    const text = "Contrast A on B: " + rep.ratio + ":1  -  AA normal " + yn(rep.aaNormal) + ", AA large " + yn(rep.aaLarge) + ", AAA normal " + yn(rep.aaaNormal) + ", AAA large " + yn(rep.aaaLarge) + " (alpha ignored; colors treated as opaque)";
+    con.appendChild(duEl("div", "uRow", text));
+    lines.push("B: " + fb.hex + "  " + fb.rgb + "  " + fb.hsl);
+    lines.push(text);
+  } else if ($("uColorB").value.trim()) {
+    con.appendChild(duEl("div", "uRow", rep.error));
+  }
+  duState.results.color = lines.join("\n");
+}
+$("uColorA").addEventListener("input", duRenderColor);
+$("uColorB").addEventListener("input", duRenderColor);
+$("uColorAPick").addEventListener("input", () => {
+  $("uColorA").value = $("uColorAPick").value;
+  duRenderColor();
+});
+$("uColorBPick").addEventListener("input", () => {
+  $("uColorB").value = $("uColorBPick").value;
+  duRenderColor();
+});
+function duRenderTypes() {
+  const r = duJsonTypes($("uTypesIn").value);
+  if (!r.ok) {
+    duMsg("uTypesMsg", $("uTypesIn").value.trim() ? r.error : "");
+    $("uTypesOut").textContent = "";
+    duState.results.types = "";
+    return;
+  }
+  duMsg("uTypesMsg", "");
+  const text = duState.typesTab === "ts" ? r.ts : r.python;
+  $("uTypesOut").textContent = text;
+  duState.results.types = text;
+}
+$("uTypesIn").addEventListener("input", duRenderTypes);
+document.querySelectorAll(".uTypesTab").forEach((b) => b.addEventListener("click", () => {
+  duState.typesTab = b.getAttribute("data-t");
+  document.querySelectorAll(".uTypesTab").forEach((x) => x.classList.toggle(
+    "active",
+    x === b
+  ));
+  duRenderTypes();
+}));
 var PLUGIN_DIR = "plugins";
 var plugins = [];
 var pluginFailures = [];

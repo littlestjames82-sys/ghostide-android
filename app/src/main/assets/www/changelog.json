@@ -3,10 +3,16 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.47.0",
+   "date": "Dec 8, 2026",
+   "goal": "Dev utilities pack",
+   "summary": "Dev utilities pack (Wave 2). Tools gains a Dev utilities panel with five offline tools - a regex tester with highlighted matches and a bounded walk, a JWT decoder labelled 'Decode only - signature NOT verified', UTF-8-safe base64/URL codecs, color conversion with a WCAG contrast checker reusing the v3.40 math, and a JSON -> types generator (TypeScript interfaces + Python dataclasses, deterministic naming). Every tool can copy its result, insert it at the cursor, or save it as a new file; nothing in the pack touches the network."
+  },
+  {
    "version": "3.46.0",
    "date": "Dec 8, 2026",
-   "goal": "Plugin gallery (curated, one-tap install/remove)",
-   "summary": "Plugin gallery (Wave 2). Tools -> Plugins opens with a gallery of the bundled plugins, entries parsed from their real manifests; install asks first with the plugin's declared commands and the API capabilities its own code uses, disable/remove unregister cleanly, and broken plugins fail honestly - listed with the real error, parked disabled, never taking the IDE down. Gallery is bundled and offline; no plugins are fetched."
+   "goal": "Plugin gallery",
+   "summary": "Both trains bumped together per check_versions.py: 3.45.0 -> 3.46.0, Android versionCode 244 -> 245; the six Python health-version pins moved to 3.46.0, the cycle1 update-feed fixture moved ahead one train to 3.47.0, the"
   },
   {
    "version": "3.45.0",

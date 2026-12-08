@@ -500,7 +500,7 @@ body.zen #files, body.zen #chat { display: none; }
 
 /* Tools pack */
 #toolsPanel, #todoPanel, #snipPanel, #previewPanel, #tasksPanel,
-#supervisionPanel {
+#supervisionPanel, #utilsPanel {
   position: fixed; z-index: 70; top: 64px; right: 12px;
   width: min(430px, 94vw); background: var(--float); border: 1px solid var(--line);
   border-radius: 12px; padding: 14px; display: flex; flex-direction: column;
@@ -510,15 +510,16 @@ body.zen #files, body.zen #chat { display: none; }
 #previewPanel { width: min(680px, 96vw); }
 #toolsPanel.hidden, #todoPanel.hidden, #snipPanel.hidden,
 #previewPanel.hidden, #tasksPanel.hidden,
-#supervisionPanel.hidden { display: none; }
+#supervisionPanel.hidden, #utilsPanel.hidden { display: none; }
 #toolsPanel h3, #todoPanel h3, #snipPanel h3, #previewPanel h3,
-#tasksPanel h3, #supervisionPanel h3 {
+#tasksPanel h3, #supervisionPanel h3, #utilsPanel h3 {
   margin: 0; font-size: 14px;
 }
 #toolsPanel h4 { margin: 8px 0 2px; font-size: 12px; color: var(--ink-dim); }
 #toolsPanel .panel-head, #todoPanel .panel-head,
 #snipPanel .panel-head, #previewPanel .panel-head,
-#tasksPanel .panel-head, #supervisionPanel .panel-head {
+#tasksPanel .panel-head, #supervisionPanel .panel-head,
+#utilsPanel .panel-head {
   display: flex; justify-content: space-between; align-items: center;
 }
 /* Mobile Cycle 3 (M10): the supervision client. The
@@ -1114,7 +1115,7 @@ input:focus, select:focus, textarea:focus {
 .tab { transition: background .12s ease, color .12s ease; }
 #settingsPanel, #findPanel, #diffPanel, #toolsPanel,
 #todoPanel, #snipPanel, #previewPanel, #quickPanel,
-#keysPanel, #tourCard, #tasksPanel {
+#keysPanel, #tourCard, #tasksPanel, #utilsPanel {
   box-shadow: inset 0 1px 0 rgba(255,255,255,.05),
     0 18px 44px rgba(0,0,0,.62);
 }
@@ -1342,6 +1343,9 @@ input:focus, select:focus, textarea:focus {
   /* Mobile Cycle 3 (M10): the supervision panel's
      buttons join the same touch pass. */
   #supervisionPanel button { min-height: 40px; }
+  /* v3.47.0: the dev utilities panel joins the
+     same touch pass. */
+  #utilsPanel button { min-height: 40px; }
   .taskRow { min-height: 40px; }
   .gitRow button, .hunkHead button,
   .conflictRow button { min-height: 40px; }
@@ -1595,3 +1599,49 @@ input:focus, select:focus, textarea:focus {
   }
   body.tripane #dragFiles { display: none; }
 }
+
+/* v3.47.0 Dev utilities pack: tab row, per-tool
+   sections, mono output wells, swatches. */
+#utilsPanel h5 { margin: 8px 0 2px; font-size: 12px;
+  color: var(--ink-dim); }
+.uTabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.uTab, .uTypesTab { padding: 6px 10px; }
+.uTab.active, .uTypesTab.active {
+  background: var(--ghost-accent); color: var(--bg);
+  border-color: var(--ghost-accent); }
+.uSec { display: flex; flex-direction: column; gap: 8px; }
+.uSec.hidden { display: none; }
+.uLab { display: flex; flex-direction: column; gap: 4px;
+  font-size: 12px; color: var(--ink-dim); }
+#utilsPanel input[type="text"],
+#utilsPanel textarea { width: 100%;
+  box-sizing: border-box; }
+#utilsPanel textarea, .uOut {
+  font-family: ui-monospace, SFMono-Regular, Menlo,
+    Consolas, monospace; font-size: 12px; }
+.uOut { background: var(--inset);
+  border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px; margin: 0; overflow: auto;
+  white-space: pre-wrap; word-break: break-word;
+  max-height: 240px; min-height: 20px; }
+.uOut mark { background: var(--ghost-accent);
+  color: var(--bg); border-radius: 2px; }
+.uRow { padding: 3px 0; font-size: 12px;
+  word-break: break-word; }
+.uWarn { font-weight: 650; color: var(--ink-soft);
+  margin: 0; }
+.uActions { display: flex; gap: 6px; flex-wrap: wrap; }
+.uSwatch { display: inline-block; width: 26px;
+  height: 26px; border-radius: 6px;
+  border: 1px solid var(--line);
+  vertical-align: middle; margin: 2px; }
+.uColorRow { display: flex; gap: 6px;
+  align-items: center; }
+.uColorRow input[type="text"] { flex: 1; }
+.uColorRow input[type="color"] { width: 44px;
+  height: 32px; padding: 0; }
+.uCheatGrid { display: grid;
+  grid-template-columns: auto 1fr; gap: 2px 10px;
+  font-size: 12px; margin-top: 6px; }
+.uTok { font-family: ui-monospace, Menlo, Consolas,
+  monospace; color: var(--ink-soft); }
