@@ -40,6 +40,7 @@ cp $WS/ghost-ide/web/style.css "$SRC/assets/www/"
 cp $WS/ghost-ide/web/app.js "$SRC/assets/www/"
 cp $WS/ghost-ide/web/classroom.html "$SRC/assets/www/"
 cp $WS/ghost-ide/web/changelog.json "$SRC/assets/www/"
+cp $WS/ghost-ide/web/dep-snapshot.json "$SRC/assets/www/"
 # v3.34.0: esbuild code-split chunks (shared CodeMirror
 # core + the four lazy language packs) ship beside
 # app.js; the module loader resolves them relatively.
@@ -165,7 +166,7 @@ echo '[8/8] verify'
 # shipping a phone that runs yesterday's UI.
 echo '[self-check] staged assets vs web sources'
 SC_DIR=$(mktemp -d)
-for f in app.js changelog.json index.html style.css; do
+for f in app.js changelog.json index.html style.css dep-snapshot.json; do
   (cd "$SC_DIR" && unzip -o -q "$APKDIR/ghostide.apk" "assets/www/$f")
   if ! cmp -s "$SC_DIR/assets/www/$f" "$WS/ghost-ide/web/$f"; then
     echo "SELF-CHECK FAILED: assets/www/$f differs from web/$f" >&2
