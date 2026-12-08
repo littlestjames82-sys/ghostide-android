@@ -26,10 +26,11 @@ javac -d "$OUT" \
   "$APP/BackupSchedule.java" \
   "$APP/BackupScheduleStore.java" \
   "$APP/PreviewSupport.java" \
+  "$APP/SnapshotSupport.java" \
   BkTest.java ZgTest.java PcTest.java PhTest.java \
   RsTest.java GtTest.java PgTest.java VcTest.java \
   TkTest.java SvTest.java PrTest.java CrTest.java \
-  SshTest.java SbTest.java PvTest.java
+  SshTest.java SbTest.java PvTest.java SnTest.java
 java -cp "$OUT" com.ghostide.app.BkTest
 java -cp "$OUT" com.ghostide.app.ZgTest
 java -cp "$OUT" com.ghostide.app.PcTest
@@ -45,4 +46,5 @@ java -cp "$OUT" com.ghostide.app.CrTest
 java -cp "$OUT" com.ghostide.app.SshTest
 java -cp "$OUT" com.ghostide.app.SbTest
 java -cp "$OUT" com.ghostide.app.PvTest
+java -cp "$OUT" com.ghostide.app.SnTest
 echo "JVM SUITES OK"

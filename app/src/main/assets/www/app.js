@@ -7000,7 +7000,8 @@ var HS_SKIP_DIRS = {
   ".venv": 1,
   "venv": 1,
   "dist": 1,
-  "build": 1
+  "build": 1,
+  "ghostide-snapshots": 1
 };
 var HS_FN_NODES = {
   FunctionDeclaration: 1,
@@ -11974,6 +11975,216 @@ try {
   };
 } catch (e) {
 }
+var SNAP_DIR = "ghostide-snapshots";
+var SNAP_MANIFEST_PATH = "ghostide-snapshots/manifest.json";
+var SNAP_VIEWPORTS = [
+  { w: 360, h: 640, label: "360 x 640 (phone)" },
+  { w: 768, h: 1024, label: "768 x 1024 (tablet)" },
+  { w: 1280, h: 800, label: "1280 x 800 (desktop)" }
+];
+var SNAP_THRESHOLD_DEFAULT = 16;
+var SNAP_SETTLES = [0, 500, 1500, 3e3];
+function snapKey(page, w, h) {
+  return String(page) + "|" + w + "x" + h;
+}
+function snapFileName(page, w, h) {
+  let base = String(page || "page").replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
+  if (!base) base = "page";
+  return base + "__" + w + "x" + h + ".png";
+}
+function snapManifestEmpty() {
+  return { version: 1, entries: [] };
+}
+function snapManifestParse(text) {
+  try {
+    const m = JSON.parse(text);
+    if (m && Array.isArray(m.entries)) {
+      return { version: 1, entries: m.entries.filter(
+        (e) => e && e.page && e.file && typeof e.w === "number" && typeof e.h === "number"
+      ) };
+    }
+  } catch (e) {
+  }
+  return snapManifestEmpty();
+}
+function snapManifestFind(manifest, page, w, h) {
+  const k = snapKey(page, w, h);
+  for (const e of manifest.entries)
+    if (snapKey(e.page, e.w, e.h) === k) return e;
+  return null;
+}
+function snapManifestUpsert(manifest, entry) {
+  const k = snapKey(entry.page, entry.w, entry.h);
+  const entries = manifest.entries.filter(
+    (e) => snapKey(e.page, e.w, e.h) !== k
+  );
+  entries.push(entry);
+  entries.sort((a, b) => a.page < b.page ? -1 : a.page > b.page ? 1 : a.w - b.w || a.h - b.h);
+  return { version: 1, entries };
+}
+function snapManifestRemove(manifest, page, w, h) {
+  const k = snapKey(page, w, h);
+  return { version: 1, entries: manifest.entries.filter(
+    (e) => snapKey(e.page, e.w, e.h) !== k
+  ) };
+}
+function snapComposite(data, i) {
+  const a = data[i + 3] / 255;
+  const inv = 255 * (1 - a);
+  return [
+    Math.round(data[i] * a + inv),
+    Math.round(data[i + 1] * a + inv),
+    Math.round(data[i + 2] * a + inv)
+  ];
+}
+function snapPixelChanged(a, ia, b, ib, threshold) {
+  const ca = snapComposite(a, ia);
+  const cb = snapComposite(b, ib);
+  return Math.max(
+    Math.abs(ca[0] - cb[0]),
+    Math.abs(ca[1] - cb[1]),
+    Math.abs(ca[2] - cb[2])
+  ) > threshold;
+}
+function snapDiff(a, b, threshold) {
+  const w = Math.max(a.width, b.width);
+  const h = Math.max(a.height, b.height);
+  const total = w * h;
+  let changed = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const inA = x < a.width && y < a.height;
+      const inB = x < b.width && y < b.height;
+      if (inA !== inB) {
+        changed++;
+        continue;
+      }
+      if (!inA) continue;
+      if (snapPixelChanged(
+        a.data,
+        (y * a.width + x) * 4,
+        b.data,
+        (y * b.width + x) * 4,
+        threshold
+      ))
+        changed++;
+    }
+  }
+  return {
+    width: w,
+    height: h,
+    total,
+    changed,
+    pct: total ? changed / total * 100 : 0,
+    sizeChanged: a.width !== b.width || a.height !== b.height,
+    identical: changed === 0
+  };
+}
+function snapDiffImage(a, b, threshold) {
+  const w = Math.max(a.width, b.width);
+  const h = Math.max(a.height, b.height);
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      const inA = x < a.width && y < a.height;
+      const inB = x < b.width && y < b.height;
+      const diff = inA !== inB || inA && snapPixelChanged(
+        a.data,
+        (y * a.width + x) * 4,
+        b.data,
+        (y * b.width + x) * 4,
+        threshold
+      );
+      if (diff) {
+        data[o] = 255;
+        data[o + 1] = 0;
+        data[o + 2] = 0;
+        data[o + 3] = 255;
+      } else if (inA) {
+        const c = snapComposite(
+          a.data,
+          (y * a.width + x) * 4
+        );
+        data[o] = Math.round(c[0] * 0.45);
+        data[o + 1] = Math.round(c[1] * 0.45);
+        data[o + 2] = Math.round(c[2] * 0.45);
+        data[o + 3] = 255;
+      }
+    }
+  }
+  return { width: w, height: h, data };
+}
+function snapPctText(pct) {
+  return pct.toFixed(2) + "%";
+}
+function snapCompareEntry(entry, baseline, current, threshold) {
+  const result = snapDiff(baseline, current, threshold);
+  return {
+    key: snapKey(entry.page, entry.w, entry.h),
+    page: entry.page,
+    w: entry.w,
+    h: entry.h,
+    result,
+    verdict: result.identical ? "identical" : "changed"
+  };
+}
+function snapResultLine(cmp) {
+  const r = cmp.result;
+  const head = cmp.page + " @ " + cmp.w + "x" + cmp.h + ": ";
+  if (r.identical) return head + "identical";
+  let s = head + "changed - " + r.changed + " of " + r.total + " pixels differ (" + snapPctText(r.pct) + ")";
+  if (r.sizeChanged)
+    s += "; the capture size changed too";
+  return s;
+}
+function snapIntroLines() {
+  return [
+    "Baselines are screenshots of your pages, stored in this project's ghostide-snapshots/ folder as PNG files with a manifest. They are project files: they show in the file tree and travel with the project (for example in git). The web preview never serves them, and tree checkpoints skip the folder.",
+    "A check re-captures each baselined page and counts the pixels that differ. Changed only ever means the pixels differ - never that a design is broken."
+  ];
+}
+function snapNoiseLines() {
+  return [
+    "Expect some noise: animations caught mid-frame, web fonts still loading, clocks, random or live content, and anti-aliasing can all move pixels between two captures of an unchanged page. The settle delay gives the page a moment to come to rest before each capture.",
+    "Captures are taken at 1x: the image is the viewport size in pixels, one image pixel per CSS pixel (within the capture scale's rounding on the device)."
+  ];
+}
+function snapCaptureLines(canCapture) {
+  if (canCapture) return [
+    "On this device, capture renders each page in a hidden WebView - the same engine the app itself runs in - and saves what it draws."
+  ];
+  return [
+    "Screenshot capture runs in the phone app, which renders each page in a hidden WebView. This build has no honest way to capture a rendered page: a browser tab cannot copy another page's pixels into an image, and the desktop server has no browser of its own. You can review and manage the baselines stored in this project below."
+  ];
+}
+try {
+  window.__ghostSnapshots = {
+    SNAP_DIR,
+    SNAP_MANIFEST_PATH,
+    SNAP_VIEWPORTS,
+    SNAP_THRESHOLD_DEFAULT,
+    SNAP_SETTLES,
+    snapKey,
+    snapFileName,
+    snapManifestEmpty,
+    snapManifestParse,
+    snapManifestFind,
+    snapManifestUpsert,
+    snapManifestRemove,
+    snapComposite,
+    snapPixelChanged,
+    snapDiff,
+    snapDiffImage,
+    snapPctText,
+    snapCompareEntry,
+    snapResultLine,
+    snapIntroLines,
+    snapNoiseLines,
+    snapCaptureLines
+  };
+} catch (e) {
+}
 function isNearBottom(st, ch, sh, thr) {
   return sh - (st + ch) <= (thr || 80);
 }
@@ -15316,7 +15527,8 @@ var AST_SKIP_DIRS = {
   ".venv": 1,
   "venv": 1,
   "dist": 1,
-  "build": 1
+  "build": 1,
+  "ghostide-snapshots": 1
 };
 function astExtOf(path) {
   const m = /\.([A-Za-z0-9]+)$/.exec(
@@ -19536,6 +19748,7 @@ var I18N = {
   toolRelease: { en: "Release wizard", es: "Asistente de publicaci\xF3n" },
   toolShipCheck: { en: "Ship check", es: "Comprobaci\xF3n de publicaci\xF3n" },
   toolWebPreview: { en: "Web preview", es: "Vista previa web" },
+  toolSnapshots: { en: "Visual snapshots", es: "Instant\xE1neas visuales" },
   toolHealth: { en: "Code health", es: "Salud del c\xF3digo" },
   toolStreaks: { en: "\u{1F525} Streaks & digest", es: "\u{1F525} Racha y resumen" },
   toolUtils: { en: "Dev utilities", es: "Utilidades de desarrollo" },
@@ -23044,6 +23257,7 @@ var COMMANDS = [
   { title: "Release wizard", run: () => $("toolRelease").click() },
   { title: "Ship check", run: () => $("toolShipCheck").click() },
   { title: "Web preview", run: () => $("toolWebPreview").click() },
+  { title: "Visual snapshots", run: () => $("toolSnapshots").click() },
   { title: "Code health", run: () => $("toolHealth").click() },
   { title: "Streaks & digest", run: () => $("toolStreaks").click() },
   { title: "Tree checkpoints", run: () => $("toolTreeCkpts").click() },
@@ -35329,6 +35543,562 @@ function pvRenderPreview(box, st) {
   box.appendChild(startBtn);
 }
 $("toolWebPreview").onclick = openWebPreview;
+var snapState = { currents: {} };
+function snapCanCapture() {
+  return !!(window.GhostNative && window.GhostNative.captureSnapshot && window.GhostNative.takeSnapshotResult);
+}
+function snapPreviewUrl(page) {
+  return location.origin + "/preview/" + page.split("/").map(encodeURIComponent).join("/");
+}
+async function snapLoadManifest() {
+  try {
+    const r = await fetch("/api/file?path=" + encodeURIComponent(SNAP_MANIFEST_PATH));
+    const d = await r.json();
+    if (d && d.content)
+      return snapManifestParse(d.content);
+  } catch (e) {
+  }
+  return snapManifestEmpty();
+}
+async function snapSaveManifest(m) {
+  const r = await postJson("/api/file", {
+    path: SNAP_MANIFEST_PATH,
+    content: JSON.stringify(m, null, 2)
+  });
+  if (r.error) throw new Error(r.error);
+}
+async function snapWritePng(entry, pngB64) {
+  const resp = await fetch("/api/file64", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      path: SNAP_DIR + "/" + entry.file,
+      base64: pngB64
+    })
+  });
+  const r = await resp.json();
+  if (r.error) throw new Error(r.error);
+}
+function snapPngBytes(pngB64) {
+  let n = Math.floor(pngB64.length * 3 / 4);
+  if (pngB64.endsWith("==")) n -= 2;
+  else if (pngB64.endsWith("=")) n -= 1;
+  return n;
+}
+function snapDecodeBlob(blob) {
+  return createImageBitmap(blob).then((bmp) => {
+    const cv = document.createElement("canvas");
+    cv.width = bmp.width;
+    cv.height = bmp.height;
+    const cx = cv.getContext("2d");
+    cx.drawImage(bmp, 0, 0);
+    const d = cx.getImageData(
+      0,
+      0,
+      bmp.width,
+      bmp.height
+    );
+    return {
+      width: d.width,
+      height: d.height,
+      data: d.data
+    };
+  });
+}
+function snapDecodeB64(pngB64) {
+  const bin = atob(pngB64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++)
+    bytes[i] = bin.charCodeAt(i);
+  return snapDecodeBlob(new Blob(
+    [bytes],
+    { type: "image/png" }
+  ));
+}
+async function snapDecodeBaseline(entry) {
+  const r = await fetch("/api/raw?path=" + encodeURIComponent(SNAP_DIR + "/" + entry.file));
+  if (!r.ok)
+    throw new Error("baseline file missing: " + entry.file);
+  return snapDecodeBlob(await r.blob());
+}
+function snapCaptureOne(page, w, h, settleMs) {
+  return new Promise((resolve, reject) => {
+    let ticket;
+    try {
+      ticket = window.GhostNative.captureSnapshot(
+        snapPreviewUrl(page),
+        w,
+        h,
+        settleMs
+      );
+    } catch (e) {
+      reject(e);
+      return;
+    }
+    if (typeof ticket !== "number" || ticket < 0) {
+      reject(new Error("the capture did not start"));
+      return;
+    }
+    const started = Date.now();
+    const poll = () => {
+      let raw = "";
+      try {
+        raw = window.GhostNative.takeSnapshotResult(ticket);
+      } catch (e) {
+        reject(e);
+        return;
+      }
+      if (raw) {
+        try {
+          const d = JSON.parse(raw);
+          if (d.ok) {
+            resolve(d.png);
+            return;
+          }
+          reject(new Error(d.error || "capture failed"));
+          return;
+        } catch (e) {
+          reject(new Error("unreadable capture result"));
+          return;
+        }
+      }
+      if (Date.now() - started > 45e3) {
+        reject(new Error("the capture timed out"));
+        return;
+      }
+      setTimeout(poll, 300);
+    };
+    poll();
+  });
+}
+function snapPutCanvas(box, img, caption) {
+  const wrap = document.createElement("div");
+  const cap = document.createElement("div");
+  cap.className = "dim";
+  cap.textContent = caption;
+  wrap.appendChild(cap);
+  const cv = document.createElement("canvas");
+  cv.width = img.width;
+  cv.height = img.height;
+  cv.style.maxWidth = "100%";
+  cv.style.border = "1px solid var(--border, #888)";
+  cv.getContext("2d").putImageData(
+    new ImageData(
+      new Uint8ClampedArray(img.data),
+      img.width,
+      img.height
+    ),
+    0,
+    0
+  );
+  wrap.appendChild(cv);
+  box.appendChild(wrap);
+}
+async function openSnapshots() {
+  if (sshRefuse()) return;
+  hideTools();
+  $("todoTitle").textContent = "Visual snapshots";
+  const box = $("todoResults");
+  box.textContent = "";
+  $("todoPanel").classList.remove("hidden");
+  let st = null;
+  try {
+    st = await pvFetchStatus();
+  } catch (e) {
+    pvDiv(box, "Visual snapshots unavailable: " + e.message, "dim");
+    return;
+  }
+  snapRenderSnapshots(box, st);
+}
+function snapRenderSnapshots(box, st) {
+  box.textContent = "";
+  for (const line of snapIntroLines())
+    pvDiv(box, line, "dim");
+  if (!st.active) {
+    pvDiv(box, "Snapshots capture pages from the web preview, so the preview has to be running first.", "dim");
+    const entryRow = document.createElement("div");
+    const entryLabel = document.createElement("label");
+    entryLabel.textContent = "Entry file ";
+    const entryIn = document.createElement("input");
+    entryIn.type = "text";
+    entryIn.setAttribute(
+      "aria-label",
+      "Preview entry file"
+    );
+    entryIn.value = currentFile && /\.html?$/i.test(currentFile) ? currentFile : "index.html";
+    entryRow.appendChild(entryLabel);
+    entryRow.appendChild(entryIn);
+    box.appendChild(entryRow);
+    const startBtn = document.createElement("button");
+    startBtn.textContent = "Start preview";
+    startBtn.onclick = async () => {
+      try {
+        const r = await postJson("/api/preview/start", {
+          entry: entryIn.value.trim(),
+          share: false
+        });
+        if (r.error) throw new Error(r.error);
+        snapRenderSnapshots(box, await pvFetchStatus());
+      } catch (e) {
+        pvDiv(
+          box,
+          "Start failed: " + e.message,
+          "dim"
+        );
+      }
+    };
+    box.appendChild(startBtn);
+    return;
+  }
+  const canCap = snapCanCapture();
+  for (const line of snapCaptureLines(canCap))
+    pvDiv(box, line, "dim");
+  for (const line of snapNoiseLines())
+    pvDiv(box, line, "dim");
+  const settleSel = document.createElement("select");
+  settleSel.setAttribute(
+    "aria-label",
+    "Settle delay before capture"
+  );
+  for (const ms of SNAP_SETTLES) {
+    const o = document.createElement("option");
+    o.value = String(ms);
+    o.textContent = "Settle " + ms + " ms";
+    settleSel.appendChild(o);
+  }
+  settleSel.value = localStorage.getItem(
+    "ghostide.snapSettleMs"
+  ) || "500";
+  settleSel.onchange = () => localStorage.setItem(
+    "ghostide.snapSettleMs",
+    settleSel.value
+  );
+  box.appendChild(settleSel);
+  const thrSel = document.createElement("select");
+  thrSel.setAttribute(
+    "aria-label",
+    "Pixel difference threshold"
+  );
+  for (const t of [0, 8, 16, 32]) {
+    const o = document.createElement("option");
+    o.value = String(t);
+    o.textContent = "Threshold " + t + " / 255";
+    thrSel.appendChild(o);
+  }
+  thrSel.value = localStorage.getItem(
+    "ghostide.snapThreshold"
+  ) || String(SNAP_THRESHOLD_DEFAULT);
+  thrSel.onchange = () => localStorage.setItem(
+    "ghostide.snapThreshold",
+    thrSel.value
+  );
+  box.appendChild(thrSel);
+  const pagesBox = document.createElement("div");
+  box.appendChild(pagesBox);
+  const resultsBox = document.createElement("div");
+  const btnRow = document.createElement("div");
+  const capBtn = document.createElement("button");
+  capBtn.textContent = "Capture baseline";
+  capBtn.disabled = !canCap;
+  btnRow.appendChild(capBtn);
+  const checkBtn = document.createElement("button");
+  checkBtn.textContent = "Check against baselines";
+  checkBtn.disabled = !canCap;
+  btnRow.appendChild(checkBtn);
+  box.appendChild(btnRow);
+  box.appendChild(resultsBox);
+  const baseBox = document.createElement("div");
+  box.appendChild(baseBox);
+  snapRenderBaselines(baseBox);
+  let pageChecks = [];
+  (async () => {
+    let files = [];
+    try {
+      const r = await fetch("/api/files");
+      const d = await r.json();
+      files = (d.files || []).filter((f) => f.type === "file" && /\.html?$/i.test(f.path) && !f.path.startsWith(SNAP_DIR + "/"));
+    } catch (e) {
+    }
+    if (!files.length) {
+      pvDiv(pagesBox, "No HTML pages in this project.", "dim");
+      capBtn.disabled = true;
+      return;
+    }
+    pvDiv(pagesBox, "Pages:", "dim");
+    for (const f of files) {
+      const row = document.createElement("div");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = f.path === (st.entry || "") || f.path === "index.html";
+      cb.dataset.page = f.path;
+      const lab = document.createElement("label");
+      lab.textContent = " " + f.path;
+      lab.prepend(cb);
+      row.appendChild(lab);
+      pagesBox.appendChild(row);
+      pageChecks.push(cb);
+    }
+    const vpRow = document.createElement("div");
+    pvDiv(vpRow, "Viewports:", "dim");
+    for (const vp of SNAP_VIEWPORTS) {
+      const lab = document.createElement("label");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = true;
+      cb.dataset.w = String(vp.w);
+      cb.dataset.h = String(vp.h);
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode(
+        " " + vp.label + "  "
+      ));
+      vpRow.appendChild(lab);
+      pageChecks.push(cb);
+    }
+    pagesBox.appendChild(vpRow);
+  })();
+  capBtn.onclick = async () => {
+    const pages = pageChecks.filter((c) => c.dataset.page && c.checked).map((c) => c.dataset.page);
+    const vps = pageChecks.filter((c) => c.dataset.w && c.checked).map((c) => ({ w: +c.dataset.w, h: +c.dataset.h }));
+    resultsBox.textContent = "";
+    if (!pages.length || !vps.length) {
+      pvDiv(resultsBox, "Pick at least one page and one viewport.", "dim");
+      return;
+    }
+    capBtn.disabled = true;
+    checkBtn.disabled = true;
+    let manifest = await snapLoadManifest();
+    let done = 0;
+    for (const page of pages) {
+      for (const vp of vps) {
+        const line = pvDiv(
+          resultsBox,
+          "Capturing " + page + " @ " + vp.w + "x" + vp.h + "...",
+          "dim"
+        );
+        try {
+          const png = await snapCaptureOne(
+            page,
+            vp.w,
+            vp.h,
+            +settleSel.value
+          );
+          const entry = {
+            page,
+            w: vp.w,
+            h: vp.h,
+            file: snapFileName(page, vp.w, vp.h),
+            capturedAt: (/* @__PURE__ */ new Date()).toISOString(),
+            gen: st.gen,
+            bytes: snapPngBytes(png)
+          };
+          await snapWritePng(entry, png);
+          manifest = snapManifestUpsert(
+            manifest,
+            entry
+          );
+          line.textContent = "Baseline saved: " + page + " @ " + vp.w + "x" + vp.h;
+          done++;
+        } catch (e) {
+          line.textContent = "Capture failed for " + page + " @ " + vp.w + "x" + vp.h + ": " + e.message;
+        }
+      }
+    }
+    try {
+      await snapSaveManifest(manifest);
+    } catch (e) {
+      pvDiv(resultsBox, "Saving the manifest failed: " + e.message, "dim");
+    }
+    pvDiv(
+      resultsBox,
+      done + " baseline(s) captured.",
+      "dim"
+    );
+    capBtn.disabled = !canCap;
+    checkBtn.disabled = !canCap;
+    snapRenderBaselines(baseBox);
+  };
+  checkBtn.onclick = async () => {
+    resultsBox.textContent = "";
+    const manifest = await snapLoadManifest();
+    if (!manifest.entries.length) {
+      pvDiv(resultsBox, "No baselines yet - capture some first.", "dim");
+      return;
+    }
+    capBtn.disabled = true;
+    checkBtn.disabled = true;
+    snapState.currents = {};
+    const threshold = +thrSel.value;
+    const changed = [];
+    for (const entry of manifest.entries) {
+      const line = pvDiv(resultsBox, "Checking " + entry.page + " @ " + entry.w + "x" + entry.h + "...", "dim");
+      try {
+        const png = await snapCaptureOne(
+          entry.page,
+          entry.w,
+          entry.h,
+          +settleSel.value
+        );
+        const current = await snapDecodeB64(png);
+        const baseline = await snapDecodeBaseline(
+          entry
+        );
+        const cmp = snapCompareEntry(
+          entry,
+          baseline,
+          current,
+          threshold
+        );
+        snapState.currents[cmp.key] = { png, entry };
+        line.textContent = snapResultLine(cmp);
+        if (cmp.verdict === "changed") {
+          changed.push(cmp);
+          const row = document.createElement("div");
+          const viewBtn = document.createElement("button");
+          viewBtn.textContent = "View diff";
+          viewBtn.onclick = () => {
+            const viewer = document.createElement("div");
+            snapPutCanvas(
+              viewer,
+              baseline,
+              "Baseline"
+            );
+            snapPutCanvas(viewer, current, "Now");
+            snapPutCanvas(
+              viewer,
+              snapDiffImage(
+                baseline,
+                current,
+                threshold
+              ),
+              "Differences in red"
+            );
+            line.after(viewer);
+          };
+          row.appendChild(viewBtn);
+          const accBtn = document.createElement("button");
+          accBtn.textContent = "Accept new baseline";
+          accBtn.onclick = async () => {
+            try {
+              await snapAcceptOne(entry, png, st);
+              accBtn.disabled = true;
+              viewBtn.disabled = true;
+              line.textContent = snapResultLine(cmp) + " - accepted as the new baseline";
+            } catch (e) {
+              pvDiv(resultsBox, "Accept failed: " + e.message, "dim");
+            }
+          };
+          row.appendChild(accBtn);
+          line.after(row);
+        }
+      } catch (e) {
+        line.textContent = "Check failed for " + entry.page + " @ " + entry.w + "x" + entry.h + ": " + e.message;
+      }
+    }
+    if (changed.length > 1) {
+      const allBtn = document.createElement("button");
+      allBtn.textContent = "Accept all " + changed.length + " changed";
+      allBtn.onclick = async () => {
+        allBtn.disabled = true;
+        for (const cmp of changed) {
+          const cur = snapState.currents[cmp.key];
+          if (!cur) continue;
+          try {
+            await snapAcceptOne(
+              cur.entry,
+              cur.png,
+              st
+            );
+          } catch (e) {
+            pvDiv(resultsBox, "Accept failed for " + cmp.page + ": " + e.message, "dim");
+          }
+        }
+        pvDiv(
+          resultsBox,
+          "Accept-all finished - re-run Check to see the new state.",
+          "dim"
+        );
+        snapRenderBaselines(baseBox);
+      };
+      resultsBox.appendChild(allBtn);
+    }
+    capBtn.disabled = !canCap;
+    checkBtn.disabled = !canCap;
+  };
+}
+async function snapAcceptOne(entry, pngB64, st) {
+  const fresh = {
+    page: entry.page,
+    w: entry.w,
+    h: entry.h,
+    file: entry.file,
+    capturedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    gen: st ? st.gen : entry.gen,
+    bytes: snapPngBytes(pngB64)
+  };
+  await snapWritePng(fresh, pngB64);
+  const manifest = await snapLoadManifest();
+  await snapSaveManifest(
+    snapManifestUpsert(manifest, fresh)
+  );
+}
+async function snapRenderBaselines(baseBox) {
+  baseBox.textContent = "";
+  const manifest = await snapLoadManifest();
+  pvDiv(baseBox, "Baselines (" + manifest.entries.length + "):", "dim");
+  if (!manifest.entries.length) {
+    pvDiv(baseBox, "None yet.", "dim");
+    return;
+  }
+  for (const entry of manifest.entries) {
+    const row = document.createElement("div");
+    const label = document.createElement("span");
+    label.textContent = entry.page + " @ " + entry.w + "x" + entry.h + " - captured " + String(entry.capturedAt || "").slice(0, 10) + ", " + (entry.bytes || 0) + " bytes  ";
+    row.appendChild(label);
+    const viewBtn = document.createElement("button");
+    viewBtn.textContent = "View";
+    const holder = document.createElement("div");
+    viewBtn.onclick = () => {
+      holder.textContent = "";
+      const img = document.createElement("img");
+      img.src = "/api/raw?path=" + encodeURIComponent(
+        SNAP_DIR + "/" + entry.file
+      );
+      img.alt = "Baseline for " + entry.page;
+      img.style.maxWidth = "100%";
+      img.style.border = "1px solid var(--border, #888)";
+      holder.appendChild(img);
+    };
+    row.appendChild(viewBtn);
+    const delBtn = document.createElement("button");
+    delBtn.textContent = "Delete";
+    delBtn.onclick = async () => {
+      try {
+        const r = await postJson("/api/file/delete", {
+          path: SNAP_DIR + "/" + entry.file
+        });
+        if (r.error) throw new Error(r.error);
+        const m = await snapLoadManifest();
+        await snapSaveManifest(snapManifestRemove(
+          m,
+          entry.page,
+          entry.w,
+          entry.h
+        ));
+        snapRenderBaselines(baseBox);
+      } catch (e) {
+        pvDiv(
+          baseBox,
+          "Delete failed: " + e.message,
+          "dim"
+        );
+      }
+    };
+    row.appendChild(delBtn);
+    row.appendChild(holder);
+    baseBox.appendChild(row);
+  }
+}
+$("toolSnapshots").onclick = openSnapshots;
 async function openBackup() {
   hideTools();
   $("todoTitle").textContent = "Encrypted backup";

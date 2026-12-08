@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.60.0",
+   "date": "Dec 8, 2026",
+   "goal": "Visual regression snapshots",
+   "summary": "Wave 4. Audit: no screenshot or rendered-page capture existed anywhere in the app - the NativeBridge offered thermal state, notifications, git tokens, the updater and launcher hooks, but nothing that renders a page to pi"
+  },
+  {
    "version": "3.59.0",
    "date": "Dec 8, 2026",
    "goal": "Live-reload web preview + QR",

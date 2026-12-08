@@ -147,6 +147,19 @@ public class MainActivity extends Activity {
         "";
     private static final AtomicInteger completionIds =
         new AtomicInteger(Supervision.DONE_ID_BASE);
+    /* v3.60.0: visual snapshot captures in flight and
+       finished. The page starts a capture through the
+       bridge (a ticket comes back at once) and polls
+       takeSnapshotResult(ticket) - the same pull pattern
+       as takeCompletionOpen, so no result string is ever
+       pushed through evaluateJavascript. The capture
+       WebView itself lives only for one capture and is
+       destroyed with its result. */
+    private final java.util.Map<Integer, String>
+        snapResults = new java.util.HashMap<>();
+    private int snapTicketSeq = 0;
+    private boolean snapBusy = false;
+    private WebView snapView;
     private final Handler uiHandler = new Handler();
     private Runnable downloadPoll;
 
@@ -1449,6 +1462,150 @@ public class MainActivity extends Activity {
         }
     }
 
+    /* v3.60.0: one visual snapshot capture, on the UI
+       thread. A fresh WebView renders the loopback
+       preview URL (a real Chromium render - never a
+       hand-drawn approximation), is measured at exactly
+       the requested pixel size, and is drawn into a
+       bitmap once the page has finished and the settle
+       delay has passed. The view is destroyed with its
+       result; nothing of it survives the capture. */
+    private void storeSnapResult(int ticket,
+            String json) {
+        synchronized (snapResults) {
+            snapResults.put(ticket, json);
+        }
+    }
+
+    private void finishSnapCapture(final int ticket,
+            final String json) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (snapView != null) {
+                    try { snapView.stopLoading(); }
+                    catch (Exception ignored) {}
+                    try { snapView.destroy(); }
+                    catch (Exception ignored) {}
+                    snapView = null;
+                }
+                synchronized (snapResults) {
+                    snapBusy = false;
+                }
+                storeSnapResult(ticket, json);
+            }
+        });
+    }
+
+    private void startSnapCapture(final int ticket,
+            final String url, final int w, final int h,
+            final int settleMs) {
+        final boolean[] done = { false };
+        try {
+            final WebView wv = new WebView(this);
+            snapView = wv;
+            WebSettings ws = wv.getSettings();
+            ws.setJavaScriptEnabled(true);
+            ws.setDomStorageEnabled(true);
+            ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
+            float density = getResources()
+                .getDisplayMetrics().density;
+            wv.setInitialScale(
+                SnapshotSupport.scalePercent(density));
+            wv.setWebViewClient(new WebViewClient() {
+                @Override
+                public void onPageFinished(WebView view,
+                        String u) {
+                    if (done[0]) return;
+                    done[0] = true;
+                    uiHandler.postDelayed(new Runnable() {
+                        @Override public void run() {
+                            drawSnapCapture(ticket, wv,
+                                w, h);
+                        }
+                    }, settleMs);
+                }
+
+                @Override
+                public void onReceivedError(WebView view,
+                        int code, String desc,
+                        String failingUrl) {
+                    if (done[0]) return;
+                    done[0] = true;
+                    finishSnapCapture(ticket,
+                        SnapshotSupport.resultError(
+                            "the page failed to load: "
+                            + desc));
+                }
+            });
+            uiHandler.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (!done[0]) {
+                        done[0] = true;
+                        finishSnapCapture(ticket,
+                            SnapshotSupport.resultError(
+                                "the page did not finish "
+                                + "loading in "
+                                + (SnapshotSupport
+                                    .LOAD_TIMEOUT_MS
+                                    / 1000)
+                                + " seconds"));
+                    }
+                }
+            }, SnapshotSupport.LOAD_TIMEOUT_MS);
+            wv.loadUrl(url);
+        } catch (Exception e) {
+            finishSnapCapture(ticket,
+                SnapshotSupport.resultError(
+                    "capture failed: " + e.getMessage()));
+        }
+    }
+
+    private void drawSnapCapture(final int ticket,
+            final WebView wv, final int w, final int h) {
+        try {
+            wv.measure(
+                View.MeasureSpec.makeMeasureSpec(w,
+                    View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h,
+                    View.MeasureSpec.EXACTLY));
+            wv.layout(0, 0, w, h);
+            android.graphics.Bitmap bmp =
+                android.graphics.Bitmap.createBitmap(
+                    w, h,
+                    android.graphics.Bitmap.Config
+                        .ARGB_8888);
+            android.graphics.Canvas canvas =
+                new android.graphics.Canvas(bmp);
+            wv.draw(canvas);
+            java.io.ByteArrayOutputStream bos =
+                new java.io.ByteArrayOutputStream();
+            bmp.compress(
+                android.graphics.Bitmap.CompressFormat.PNG,
+                100, bos);
+            bmp.recycle();
+            byte[] png = bos.toByteArray();
+            if (!SnapshotSupport.pngSizeOk(
+                    png.length)) {
+                finishSnapCapture(ticket,
+                    SnapshotSupport.resultError(
+                        "the capture is too large ("
+                        + png.length + " bytes, limit "
+                        + SnapshotSupport.MAX_PNG_BYTES
+                        + ")"));
+                return;
+            }
+            finishSnapCapture(ticket,
+                SnapshotSupport.resultOk(
+                    android.util.Base64.encodeToString(
+                        png,
+                        android.util.Base64.NO_WRAP)));
+        } catch (Exception e) {
+            finishSnapCapture(ticket,
+                SnapshotSupport.resultError(
+                    "capture failed: " + e.getMessage()));
+        }
+    }
+
     public class NativeBridge {
         /* Roadmap G40: the OS thermal status (0 none ..
            6 shutdown), or -1 where unavailable. Read by
@@ -1607,6 +1764,66 @@ public class MainActivity extends Activity {
             String was = pendingCompletionOpen;
             pendingCompletionOpen = "";
             return was == null ? "" : was;
+        }
+
+        /**
+         * v3.60.0: start a visual snapshot capture of
+         * the on-device preview in a hidden WebView.
+         * Returns a ticket at once; the page polls
+         * takeSnapshotResult(ticket) for the outcome
+         * ("" while running). The rules (loopback-only
+         * URL, size bounds, settle clamp, PNG cap) are
+         * SnapshotSupport's, pinned by SnTest. Only one
+         * capture runs at a time; a second start gets a
+         * ticket whose result is the busy error.
+         */
+        @android.webkit.JavascriptInterface
+        public int captureSnapshot(final String url,
+                final int w, final int h,
+                final int settleMs) {
+            final int ticket;
+            synchronized (snapResults) {
+                ticket = ++snapTicketSeq;
+            }
+            String bad = SnapshotSupport.validateArgs(
+                url, w, h);
+            if (bad != null) {
+                storeSnapResult(ticket,
+                    SnapshotSupport.resultError(bad));
+                return ticket;
+            }
+            synchronized (snapResults) {
+                if (snapBusy) {
+                    storeSnapResult(ticket,
+                        SnapshotSupport.resultError(
+                            "a capture is already "
+                            + "running"));
+                    return ticket;
+                }
+                snapBusy = true;
+            }
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    startSnapCapture(ticket, url, w, h,
+                        SnapshotSupport.clampSettle(
+                            settleMs));
+                }
+            });
+            return ticket;
+        }
+
+        /**
+         * v3.60.0: a capture's result, once: the
+         * SnapshotSupport JSON ({"ok":true,"png":base64}
+         * or {"ok":false,"error":...}), or "" while the
+         * capture is still running. Reading clears it.
+         */
+        @android.webkit.JavascriptInterface
+        public String takeSnapshotResult(int ticket) {
+            synchronized (snapResults) {
+                String r = snapResults.remove(ticket);
+                return r == null ? "" : r;
+            }
         }
 
         /**

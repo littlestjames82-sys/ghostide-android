@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.59.0";
+    static final String VERSION = "3.60.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -706,7 +706,8 @@ public final class IdeServer {
     private static final java.util.Set<String> PV_SKIP =
         new java.util.HashSet<>(Arrays.asList(
             ".git", "node_modules", ".ghostide",
-            ".ghostide-history", "__pycache__"));
+            ".ghostide-history", "__pycache__",
+            "ghostide-snapshots"));
 
     private void pvNoteChanges(List<String> changed) {
         if (changed == null || changed.isEmpty()) return;
@@ -993,6 +994,14 @@ public final class IdeServer {
         }
         if (rel.equals("__events")) {
             pvEvents(out, query);
+            return;
+        }
+        if (PreviewSupport.isSnapshotPath(rel)) {
+            // v3.60.0: baselines are tool artifacts,
+            // never site content.
+            sendJson(out, 404, "{\"error\":\"visual "
+                + "snapshots are not served by the "
+                + "preview\"}");
             return;
         }
         File p;
@@ -5609,7 +5618,8 @@ public final class IdeServer {
         new HashSet<String>(Arrays.asList(".git",
             "node_modules", ".ghostide",
             ".ghostide-history", "__pycache__",
-            ".venv", "venv", "dist", "build"));
+            ".venv", "venv", "dist", "build",
+            "ghostide-snapshots"));
 
     private File treeCkptRoot() {
         String wsPath;

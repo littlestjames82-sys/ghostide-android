@@ -179,6 +179,18 @@ final class PreviewSupport {
         return out;
     }
 
+    /** v3.60.0: visual snapshot baselines live in the
+     * project's ghostide-snapshots/ folder - tool
+     * artifacts, not site content, so the preview never
+     * serves them. Mirrors server.py's
+     * _preview_is_snapshot_path. */
+    static boolean isSnapshotPath(String rel) {
+        if (rel == null) return false;
+        String r = rel.replace('\\', '/');
+        return r.equals("ghostide-snapshots")
+            || r.startsWith("ghostide-snapshots/");
+    }
+
     /** Pull the ghostpreview cookie value out of a
      * Cookie header, or null. */
     static String cookieToken(String cookieHeader) {
