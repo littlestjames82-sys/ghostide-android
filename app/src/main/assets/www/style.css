@@ -1,5 +1,36 @@
 * { box-sizing: border-box; }
 :root { --ghost-accent: #2c6e49; --ghost-accent-hi: #35855a; }
+/* v3.45.0 bundled faces (SIL OFL 1.1 - license
+   texts ride in fonts/OFL-*.txt). Latin subsets,
+   woff2, regular+bold only: JetBrains Mono and
+   Fira Code ship as single variable files (weight
+   ranges below), Atkinson Hyperlegible as static
+   400/700. font-display: swap keeps first paint on
+   the fallback stack. */
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/jetbrains-mono-var.woff2")
+    format("woff2");
+  font-weight: 400 800; font-display: swap;
+}
+@font-face {
+  font-family: "Fira Code";
+  src: url("fonts/fira-code-var.woff2")
+    format("woff2");
+  font-weight: 300 700; font-display: swap;
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible";
+  src: url("fonts/atkinson-hyperlegible-400.woff2")
+    format("woff2");
+  font-weight: 400; font-display: swap;
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible";
+  src: url("fonts/atkinson-hyperlegible-700.woff2")
+    format("woff2");
+  font-weight: 700; font-display: swap;
+}
 /* v2.39 visual refresh: one token layer for every
    surface. Violet-tinted neutrals (the studio brand
    cast) replace the flat grays; the accent stays the
@@ -247,6 +278,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .msg pre {
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
   padding: 8px; overflow-x: auto; font-size: 12px;
+  font-family: var(--ghost-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
 }
 .msg pre button { margin-top: 6px; padding: 3px 8px; font-size: 11px; }
 .chat-input { display: flex; gap: 8px; margin-top: 8px; }
@@ -368,6 +400,7 @@ body.zen #files, body.zen #chat { display: none; }
 #runOut {
   margin: 0; padding: 8px 10px; overflow-y: auto; font-size: 12px;
   white-space: pre-wrap; word-break: break-word;
+  font-family: var(--ghost-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
 }
 #debugPanel { border-top: 1px solid var(--line); margin-top: 8px; }
 #debugStatus { padding: 4px 10px; font-size: 12px; }
@@ -553,18 +586,25 @@ body.zen #files, body.zen #chat { display: none; }
 #termOut {
   margin: 0; padding: 8px 10px; overflow-y: auto; font-size: 12px;
   white-space: pre-wrap; word-break: break-word; flex: 1;
+  font-family: var(--ghost-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
 }
 .term-row {
   display: flex; align-items: center; gap: 8px; padding: 6px 10px;
-  border-top: 1px solid var(--line); font-family: ui-monospace, monospace;
+  border-top: 1px solid var(--line);
+  font-family: var(--ghost-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
   color: #9fe8bb;
 }
 .term-row input {
   flex: 1; min-width: 0; background: var(--inset); color: #e6e6e6;
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px;
-  font-family: ui-monospace, monospace; font-size: 12.5px;
+  font-family: var(--ghost-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
 }
-#previewBody { overflow-y: auto; font-size: 13.5px; line-height: 1.55; }
+#previewBody { overflow-y: auto; font-size: 13.5px; line-height: 1.55;
+  font-family: var(--ghost-prose-font, inherit); }
+#previewBody pre, #previewBody code {
+  font-family: var(--ghost-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
 #previewBody img { max-width: 100%; border-radius: 6px; }
 #previewBody pre {
   background: var(--bg); border-radius: 6px; padding: 10px; overflow: auto;
@@ -992,7 +1032,8 @@ body.chat-min #chatChips { display: none; }
 #editor .cm-content, #editor2 .cm-content {
   line-height: var(--ghost-line-height, 1.45);
 }
-body.lig-off .cm-content { font-variant-ligatures: none; }
+body.lig-off .cm-content { font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0; }
 body.linenums-off .cm-gutters { display: none; }
 body.activeline-off .cm-activeLine,
 body.activeline-off .cm-activeLineGutter {

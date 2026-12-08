@@ -49,6 +49,11 @@ mkdir -p "$SRC/assets/www/chunks"
 cp $WS/ghost-ide/web/chunks/*.js "$SRC/assets/www/chunks/"
 mkdir -p "$SRC/assets/www/packs"
 cp $WS/ghost-ide/web/packs/*.json "$SRC/assets/www/packs/"
+# v3.45.0: bundled font faces (woff2 + OFL licenses)
+rm -rf "$SRC/assets/www/fonts"
+mkdir -p "$SRC/assets/www/fonts"
+cp $WS/ghost-ide/web/fonts/*.woff2 "$SRC/assets/www/fonts/"
+cp $WS/ghost-ide/web/fonts/*.txt "$SRC/assets/www/fonts/"
 ls -lh "$SRC/assets/www" "$SRC/assets/www/packs" "$SRC/assets/www/chunks"
 
 echo '[0.6/8] staging bundled Python stdlib asset (Roadmap G9)'
@@ -170,6 +175,15 @@ for f in app.js changelog.json index.html style.css dep-snapshot.json; do
   (cd "$SC_DIR" && unzip -o -q "$APKDIR/ghostide.apk" "assets/www/$f")
   if ! cmp -s "$SC_DIR/assets/www/$f" "$WS/ghost-ide/web/$f"; then
     echo "SELF-CHECK FAILED: assets/www/$f differs from web/$f" >&2
+    rm -rf "$SC_DIR"
+    exit 1
+  fi
+done
+for f in $WS/ghost-ide/web/fonts/*.woff2 $WS/ghost-ide/web/fonts/*.txt; do
+  b=$(basename "$f")
+  (cd "$SC_DIR" && unzip -o -q "$APKDIR/ghostide.apk" "assets/www/fonts/$b")
+  if ! cmp -s "$SC_DIR/assets/www/fonts/$b" "$f"; then
+    echo "SELF-CHECK FAILED: assets/www/fonts/$b differs from web/fonts/$b" >&2
     rm -rf "$SC_DIR"
     exit 1
   fi

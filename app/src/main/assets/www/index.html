@@ -998,8 +998,16 @@ setTimeout(function () {
   <label>Editor font
     <select id="setFontFamily">
       <option value="default">Default mono</option>
+      <option value="jetbrains">JetBrains Mono (bundled)</option>
+      <option value="firacode">Fira Code (bundled, ligatures)</option>
+      <option value="atkinson">Atkinson Hyperlegible (readability)</option>
       <option value="consolas">Consolas</option>
       <option value="courier">Courier New</option>
+    </select></label>
+  <label>Prose font (docs / preview)
+    <select id="setProseFont">
+      <option value="default">Default</option>
+      <option value="atkinson">Atkinson Hyperlegible (readability)</option>
     </select></label>
   <label>Line spacing
     <select id="setLineHeight">
@@ -1033,6 +1041,15 @@ setTimeout(function () {
       <option value="rose">Rose</option>
       <option value="teal">Teal</option>
     </select></label>
+    <label>Color theme <select id="setTheme" aria-label="Color theme">
+      <option value="ghost">Ghost (built-in)</option>
+    </select> <span id="themeContrastBadge" class="hidden" role="status"></span></label>
+    <div>
+      <button id="themeImportBtn" type="button">Import VS Code theme…</button>
+      <button id="themeDeleteBtn" type="button" class="hidden">Delete imported theme</button>
+      <input type="file" id="themeFile" accept=".json,application/json" class="hidden" aria-label="VS Code theme file">
+    </div>
+    <p class="dim" id="themeInfo">Built-in theme. Import a VS Code .json theme file to add your own.</p>
   <label><input type="checkbox" id="setDensity"> Compact density (tighter spacing)</label>
   <label><input type="checkbox" id="setWrapChat"> Wrap long lines in chat</label>
     <label>Chat font <select id="setChatFont">

@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.45.0",
+   "date": "Dec 8, 2026",
+   "goal": "Theme importer (VS Code themes) + font picker",
+   "summary": "Theme importer + font picker (Wave 2). Settings gains a Color theme picker - the built-in Ghost theme plus VS Code themes imported from a local .json file - and bundled coding fonts join the editor font picker."
+  },
+  {
    "version": "3.44.0",
    "date": "Dec 8, 2026",
    "goal": "Foldable / tablet tri-pane layout",

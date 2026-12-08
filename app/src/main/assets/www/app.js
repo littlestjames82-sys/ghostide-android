@@ -4047,6 +4047,362 @@ var BEHAVIOR = {
 
 // web/src/main.js
 var $ = (id) => document.getElementById(id);
+var THEME_VAR_KEYS = [
+  "--bg",
+  "--panel",
+  "--panel-2",
+  "--float",
+  "--raise",
+  "--raise-2",
+  "--inset",
+  "--line",
+  "--ink-soft",
+  "--ink-dim",
+  "--ink-faint",
+  "--ghost-accent",
+  "--ghost-accent-hi"
+];
+var THEME_UI_KEYS = [
+  "editor.background",
+  "editor.foreground",
+  "sideBar.background",
+  "sideBar.foreground",
+  "sideBar.border",
+  "panel.background",
+  "panel.border",
+  "editorWidget.background",
+  "dropdown.background",
+  "editorHoverWidget.background",
+  "menu.background",
+  "input.background",
+  "editorLineNumber.foreground",
+  "editorLineNumber.activeForeground",
+  "editorCursor.foreground",
+  "editor.selectionBackground",
+  "editor.lineHighlightBackground",
+  "editorGutter.background",
+  "button.background",
+  "focusBorder",
+  "textLink.foreground",
+  "descriptionForeground",
+  "contrastBorder"
+];
+var THEME_SCOPE_MAP = [
+  ["keyword.operator", "operator"],
+  ["keyword", "keyword"],
+  ["storage", "keyword"],
+  ["string.regexp", "regexp"],
+  ["string.other.link", "link"],
+  ["string", "string"],
+  ["constant.numeric", "number"],
+  ["constant.character.escape", "operator"],
+  ["constant", "constant"],
+  ["entity.name.function", "function"],
+  ["entity.name.method", "function"],
+  ["entity.name.label", "function"],
+  ["entity.name.tag", "tag"],
+  ["entity.other.attribute-name", "attribute"],
+  ["entity.name.type", "type"],
+  ["entity.name.class", "type"],
+  ["entity.name.namespace", "type"],
+  ["entity.name", "name"],
+  ["entity", "name"],
+  ["support.function", "function"],
+  ["support.type", "type"],
+  ["support.class", "type"],
+  ["support.constant", "constant"],
+  ["support", "name"],
+  ["variable.language", "self"],
+  ["variable.other.constant", "constant"],
+  ["variable.parameter", "name"],
+  ["variable", "name"],
+  ["comment", "comment"],
+  ["meta", "comment"],
+  ["markup.heading", "heading"],
+  ["markup.bold", "strong"],
+  ["markup.italic", "emphasis"],
+  ["markup.underline", "link"],
+  ["markup.raw", "string"],
+  ["invalid", "invalid"],
+  ["punctuation", "punctuation"]
+];
+function thNormColor(v) {
+  if (typeof v !== "string") return null;
+  const s = v.trim().toLowerCase();
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(s);
+  if (!m) return null;
+  let h = m[1];
+  if (h.length === 3)
+    h = h.split("").map((c) => c + c).join("");
+  return "#" + h;
+}
+function thLuminance(hex) {
+  const c = String(hex).replace("#", "");
+  const v = [0, 2, 4].map((i) => parseInt(c.substr(i, 2), 16) / 255).map((x) => x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4));
+  return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+}
+function thContrast(fg, bg) {
+  const l1 = thLuminance(fg), l2 = thLuminance(bg);
+  const hi = Math.max(l1, l2), lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+function thParseFontStyle(s) {
+  const out = {};
+  if (typeof s !== "string") return out;
+  const w = s.toLowerCase().split(/\s+/);
+  if (w.indexOf("bold") >= 0) out.fontWeight = "bold";
+  if (w.indexOf("italic") >= 0)
+    out.fontStyle = "italic";
+  const deco = [];
+  if (w.indexOf("underline") >= 0) deco.push("underline");
+  if (w.indexOf("strikethrough") >= 0)
+    deco.push("line-through");
+  if (deco.length) out.textDecoration = deco.join(" ");
+  return out;
+}
+function thScopeKey(scope) {
+  let best = null, bestLen = -1;
+  for (const [prefix, key] of THEME_SCOPE_MAP) {
+    if ((scope === prefix || scope.startsWith(prefix + ".")) && prefix.length > bestLen) {
+      best = key;
+      bestLen = prefix.length;
+    }
+  }
+  return best;
+}
+var GHOST_THEME_RECORD = {
+  id: "ghost",
+  name: "Ghost (built-in)",
+  kind: "builtin",
+  vars: {},
+  hasTokens: true,
+  lowContrast: false,
+  contrast: 0,
+  skippedScopes: [],
+  skippedScopesCount: 0,
+  skippedUi: [],
+  skippedUiCount: 0,
+  editor: {
+    bg: "#0d0e13",
+    fg: "#e8eaf0",
+    caret: "#bb9af7",
+    selection: "rgba(103, 22, 243, 0.30)",
+    activeLine: "rgba(255, 255, 255, 0.045)",
+    gutterBg: "#0d0e13",
+    gutterFg: "#71768a",
+    gutterBorder: "#20222c",
+    activeLineGutterBg: "rgba(255, 255, 255, 0.045)",
+    activeLineGutterFg: "#ccd2e0",
+    foldBg: "#23252f",
+    foldFg: "#a3a8ba",
+    foldBorder: "#2c2f3b"
+  },
+  tokens: {
+    keyword: { color: "#bb9af7" },
+    name: { color: "#e8eaf0" },
+    function: { color: "#7aa2f7" },
+    constant: { color: "#f0b269" },
+    definition: { color: "#a3a8ba" },
+    type: { color: "#e0af68" },
+    number: { color: "#e0af68" },
+    self: { color: "#e0af68" },
+    operator: { color: "#7ee0d2" },
+    regexp: { color: "#7ee0d2" },
+    comment: { color: "#71768a", fontStyle: "italic" },
+    string: { color: "#9ece6a" },
+    invalid: { color: "#ff7a72" },
+    property: { color: "#8ab8ff" },
+    tag: { color: "#7aa2f7" },
+    attribute: { color: "#7ee0d2" },
+    attributeValue: { color: "#9ece6a" },
+    heading: { color: "#bb9af7", fontWeight: "bold" },
+    link: {
+      color: "#7ee0d2",
+      textDecoration: "underline"
+    },
+    strong: { fontWeight: "bold" },
+    emphasis: { fontStyle: "italic" },
+    strikethrough: { textDecoration: "line-through" }
+  }
+};
+function convertVsCodeTheme(raw, id) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    return { error: "not a theme object" };
+  const colors = raw.colors && typeof raw.colors === "object" && !Array.isArray(raw.colors) ? raw.colors : {};
+  const pick = (...keys) => {
+    for (const k of keys) {
+      const c = thNormColor(colors[k]);
+      if (c) return c;
+    }
+    return null;
+  };
+  const usedUi = /* @__PURE__ */ new Set();
+  const pickT = (...keys) => {
+    for (const k of keys)
+      if (colors[k] !== void 0) usedUi.add(k);
+    return pick(...keys);
+  };
+  const G = GHOST_THEME_RECORD.editor;
+  const vars = {};
+  const setVar = (varKey, val) => {
+    if (val) vars[varKey] = val;
+  };
+  setVar("--bg", pickT("editor.background"));
+  setVar("--panel", pickT("sideBar.background"));
+  setVar("--panel-2", pickT("panel.background"));
+  setVar("--float", pickT(
+    "editorWidget.background",
+    "dropdown.background"
+  ));
+  setVar("--raise", pickT(
+    "editorHoverWidget.background",
+    "menu.background"
+  ));
+  setVar("--inset", pickT("input.background"));
+  setVar("--line", pickT(
+    "sideBar.border",
+    "panel.border",
+    "contrastBorder"
+  ));
+  setVar("--ink-soft", pickT("editor.foreground"));
+  setVar("--ink-dim", pickT(
+    "sideBar.foreground",
+    "descriptionForeground"
+  ));
+  setVar(
+    "--ink-faint",
+    pickT("editorLineNumber.foreground")
+  );
+  setVar("--ghost-accent", pickT("button.background"));
+  setVar("--ghost-accent-hi", pickT(
+    "focusBorder",
+    "textLink.foreground"
+  ));
+  const skippedUi = Object.keys(colors).filter((k) => THEME_UI_KEYS.indexOf(k) < 0);
+  const editor = {
+    bg: pick("editor.background") || G.bg,
+    fg: pick("editor.foreground") || G.fg,
+    caret: pick("editorCursor.foreground") || pick("editor.foreground") || G.caret,
+    selection: pick("editor.selectionBackground") || G.selection,
+    activeLine: pick("editor.lineHighlightBackground") || G.activeLine,
+    gutterBg: pick("editorGutter.background") || pick("editor.background") || G.gutterBg,
+    gutterFg: pick("editorLineNumber.foreground") || G.gutterFg,
+    gutterBorder: vars["--line"] || G.gutterBorder,
+    activeLineGutterBg: pick("editor.lineHighlightBackground") || G.activeLineGutterBg,
+    activeLineGutterFg: pick("editorLineNumber.activeForeground") || pick("editor.foreground") || G.activeLineGutterFg,
+    foldBg: pick(
+      "editorWidget.background",
+      "dropdown.background"
+    ) || G.foldBg,
+    foldFg: pick(
+      "sideBar.foreground",
+      "descriptionForeground"
+    ) || G.foldFg,
+    foldBorder: vars["--line"] || G.foldBorder
+  };
+  const tokens = {};
+  const skippedScopes = [];
+  let globalFg = null, globalBg = null;
+  const tcs = Array.isArray(raw.tokenColors) ? raw.tokenColors : [];
+  for (const entry of tcs) {
+    if (!entry || typeof entry !== "object") continue;
+    const st = entry.settings && typeof entry.settings === "object" ? entry.settings : {};
+    const scopes = entry.scope === void 0 ? [] : (Array.isArray(entry.scope) ? entry.scope : String(entry.scope).split(",")).map((s) => String(s).trim().toLowerCase()).filter(Boolean);
+    if (!scopes.length) {
+      globalFg = thNormColor(st.foreground) || globalFg;
+      globalBg = thNormColor(st.background) || globalBg;
+      continue;
+    }
+    const style = {};
+    const fg = thNormColor(st.foreground);
+    if (fg) style.color = fg;
+    Object.assign(
+      style,
+      thParseFontStyle(st.fontStyle)
+    );
+    if (!Object.keys(style).length) continue;
+    for (const scope of scopes) {
+      const key = thScopeKey(scope);
+      if (!key) {
+        if (skippedScopes.indexOf(scope) < 0)
+          skippedScopes.push(scope);
+        continue;
+      }
+      tokens[key] = Object.assign(
+        {},
+        tokens[key],
+        style
+      );
+    }
+  }
+  if (!pick("editor.background") && globalBg)
+    editor.bg = globalBg;
+  if (!pick("editor.foreground") && globalFg) {
+    editor.fg = globalFg;
+    if (!vars["--ink-soft"]) vars["--ink-soft"] = globalFg;
+  }
+  const hasTokens = Object.keys(tokens).length > 0;
+  const ratio = thContrast(editor.fg, editor.bg);
+  return {
+    id: id || "vscode",
+    name: typeof raw.name === "string" && raw.name || "Imported theme",
+    kind: "vscode",
+    vars,
+    editor,
+    tokens,
+    hasTokens,
+    lowContrast: ratio < 4.5,
+    contrast: Math.round(ratio * 100) / 100,
+    skippedScopes: skippedScopes.slice(0, 40),
+    skippedScopesCount: skippedScopes.length,
+    skippedUi: skippedUi.slice(0, 40),
+    skippedUiCount: skippedUi.length
+  };
+}
+function themeRecordById(themes, id) {
+  if (!id || id === "ghost") return GHOST_THEME_RECORD;
+  for (const r of themes || [])
+    if (r && r.id === id) return r;
+  return GHOST_THEME_RECORD;
+}
+var EDITOR_FONT_STACKS = {
+  default: "",
+  jetbrains: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+  firacode: "'Fira Code', 'JetBrains Mono', ui-monospace, Menlo, monospace",
+  atkinson: "'Atkinson Hyperlegible', ui-sans-serif, system-ui, sans-serif",
+  consolas: "Consolas, 'Courier New', monospace",
+  courier: "'Courier New', Courier, monospace"
+};
+function editorFontStack(name) {
+  return EDITOR_FONT_STACKS[name] || "";
+}
+var PROSE_FONT_STACKS = {
+  default: "",
+  atkinson: "'Atkinson Hyperlegible', ui-sans-serif, system-ui, sans-serif"
+};
+function proseFontStack(name) {
+  return PROSE_FONT_STACKS[name] || "";
+}
+try {
+  window.__ghostThemes = {
+    THEME_VAR_KEYS,
+    THEME_UI_KEYS,
+    THEME_SCOPE_MAP,
+    GHOST_THEME_RECORD,
+    EDITOR_FONT_STACKS,
+    PROSE_FONT_STACKS,
+    thNormColor,
+    thLuminance,
+    thContrast,
+    thParseFontStyle,
+    thScopeKey,
+    convertVsCodeTheme,
+    themeRecordById,
+    editorFontStack,
+    proseFontStack
+  };
+} catch (e) {
+}
 var ghostTheme = EditorView.theme({
   "&": { backgroundColor: "#0d0e13", color: "#e8eaf0" },
   ".cm-content": { caretColor: "#bb9af7" },
@@ -4128,6 +4484,111 @@ var ghostHighlight = HighlightStyle.define([
   { tag: tags.attributeName, color: "#7ee0d2" },
   { tag: tags.attributeValue, color: "#9ece6a" }
 ]);
+var TAG_GROUPS = {
+  keyword: [tags.keyword],
+  name: [tags.name, tags.deleted, tags.character, tags.macroName],
+  function: [tags.function(tags.variableName), tags.labelName],
+  constant: [
+    tags.color,
+    tags.constant(tags.name),
+    tags.standard(tags.name),
+    tags.atom,
+    tags.bool,
+    tags.special(tags.variableName)
+  ],
+  definition: [tags.definition(tags.name), tags.separator],
+  type: [
+    tags.typeName,
+    tags.className,
+    tags.changed,
+    tags.annotation,
+    tags.modifier,
+    tags.namespace
+  ],
+  number: [tags.number],
+  self: [tags.self],
+  operator: [tags.operator, tags.operatorKeyword, tags.escape],
+  regexp: [tags.url, tags.regexp, tags.special(tags.string)],
+  comment: [tags.meta, tags.comment],
+  string: [
+    tags.processingInstruction,
+    tags.string,
+    tags.inserted
+  ],
+  invalid: [tags.invalid],
+  property: [tags.propertyName],
+  tag: [tags.tagName],
+  attribute: [tags.attributeName],
+  attributeValue: [tags.attributeValue],
+  heading: [tags.heading],
+  link: [tags.link],
+  strong: [tags.strong],
+  emphasis: [tags.emphasis],
+  strikethrough: [tags.strikethrough],
+  punctuation: [tags.punctuation]
+};
+function buildHighlightExt(tokens) {
+  const specs = [];
+  for (const key of Object.keys(TAG_GROUPS)) {
+    const st = tokens && tokens[key];
+    if (!st) continue;
+    const spec = { tag: TAG_GROUPS[key] };
+    if (st.color) spec.color = st.color;
+    if (st.fontWeight) spec.fontWeight = st.fontWeight;
+    if (st.fontStyle) spec.fontStyle = st.fontStyle;
+    if (st.textDecoration)
+      spec.textDecoration = st.textDecoration;
+    if (spec.color || spec.fontWeight || spec.fontStyle || spec.textDecoration)
+      specs.push(spec);
+  }
+  return HighlightStyle.define(specs);
+}
+function buildThemeExt(ed) {
+  return EditorView.theme({
+    "&": { backgroundColor: ed.bg, color: ed.fg },
+    ".cm-content": { caretColor: ed.caret },
+    ".cm-cursor, .cm-dropCursor": { borderLeftColor: ed.caret },
+    [".cm-selectionBackground, &.cm-focused .cm-selectionBackground"]: { backgroundColor: ed.selection },
+    ".cm-activeLine": { backgroundColor: ed.activeLine },
+    ".cm-gutters": {
+      backgroundColor: ed.gutterBg,
+      color: ed.gutterFg,
+      borderRight: "1px solid " + ed.gutterBorder
+    },
+    ".cm-activeLineGutter": {
+      backgroundColor: ed.activeLineGutterBg,
+      color: ed.activeLineGutterFg
+    },
+    ".cm-foldPlaceholder": {
+      backgroundColor: ed.foldBg,
+      color: ed.foldFg,
+      border: "1px solid " + ed.foldBorder
+    }
+  }, { dark: true });
+}
+var themeComp = new Compartment();
+var hlComp = new Compartment();
+var themeExtCache = {};
+function themeExtFor(rec) {
+  if (!rec || rec.id === "ghost")
+    return { theme: ghostTheme, hl: ghostHighlight };
+  if (!themeExtCache[rec.id]) {
+    themeExtCache[rec.id] = {
+      theme: buildThemeExt(rec.editor),
+      hl: buildHighlightExt(rec.hasTokens ? rec.tokens : GHOST_THEME_RECORD.tokens)
+    };
+  }
+  return themeExtCache[rec.id];
+}
+function activeThemeRecord() {
+  return themeRecordById(
+    settings.importedThemes,
+    settings.themeId
+  );
+}
+function currentThemeExt() {
+  return themeExtFor(activeThemeRecord());
+}
 var setGhost = StateEffect.define();
 var GhostWidget = class extends WidgetType {
   constructor(text, onTap) {
@@ -4231,6 +4692,9 @@ var settings = Object.assign(
     chatFont: "default",
     bubbles: false,
     wrapChat: false,
+    themeId: "ghost",
+    importedThemes: [],
+    proseFont: "default",
     roleLabels: true,
     sliceBudget: 6e3,
     attachSelection: true,
@@ -6186,8 +6650,8 @@ function baseExtensions(path, large) {
   return [
     basicSetup,
     oneDark,
-    ghostTheme,
-    syntaxHighlighting(ghostHighlight),
+    themeComp.of(currentThemeExt().theme),
+    hlComp.of(syntaxHighlighting(currentThemeExt().hl)),
     bpVersion,
     bpGutter,
     ghostField,
@@ -11812,8 +12276,8 @@ function splitExtensions(path, large) {
   return [
     basicSetup,
     oneDark,
-    ghostTheme,
-    syntaxHighlighting(ghostHighlight),
+    themeComp.of(currentThemeExt().theme),
+    hlComp.of(syntaxHighlighting(currentThemeExt().hl)),
     wrapComp.of(large ? [] : wrapExt()),
     indentComp.of(indentExt()),
     wsComp.of(large ? [] : wsExt()),
@@ -15817,10 +16281,7 @@ function applyChatDisplay() {
     "reduce-motion",
     !!settings.reduceMotion
   );
-  const fam = {
-    consolas: "Consolas, 'Courier New', monospace",
-    courier: "'Courier New', Courier, monospace"
-  }[settings.fontFamily];
+  const fam = editorFontStack(settings.fontFamily);
   if (fam) document.documentElement.style.setProperty(
     "--ghost-font-family",
     fam
@@ -16476,9 +16937,130 @@ $("setAccent").value = settings.accent;
 $("setAccent").onchange = (e) => {
   settings.accent = e.target.value;
   saveSettings();
-  applyAccent();
+  applyTheme();
 };
 applyAccent();
+function applyTheme() {
+  const rec = activeThemeRecord();
+  const root = document.documentElement.style;
+  applyAccent();
+  for (const k of THEME_VAR_KEYS) {
+    if (rec.vars && rec.vars[k])
+      root.setProperty(k, rec.vars[k]);
+    else root.removeProperty(k);
+  }
+  const ext = themeExtFor(rec);
+  const effs = [
+    themeComp.reconfigure(ext.theme),
+    hlComp.reconfigure(syntaxHighlighting(ext.hl))
+  ];
+  for (const [p, st] of tabStates) {
+    if (view && st === view.state) continue;
+    tabStates.set(p, st.update({ effects: effs }).state);
+  }
+  try {
+    view.dispatch({ effects: effs });
+  } catch (e) {
+  }
+  if (splitView) {
+    try {
+      splitView.dispatch({ effects: effs });
+    } catch (e) {
+    }
+  }
+  if (currentFile && tabStates.has(currentFile))
+    tabStates.set(currentFile, view.state);
+  refreshThemeUi();
+}
+function refreshThemeUi() {
+  const sel = $("setTheme");
+  if (!sel) return;
+  const rec = activeThemeRecord();
+  while (sel.firstChild) sel.removeChild(sel.firstChild);
+  const opt = (v, label) => {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = label;
+    sel.appendChild(o);
+  };
+  opt("ghost", "Ghost (built-in)");
+  for (const r of settings.importedThemes || [])
+    opt(r.id, r.name + (r.lowContrast ? " \u2014 low contrast" : ""));
+  sel.value = rec.id;
+  const badge = $("themeContrastBadge");
+  badge.classList.toggle(
+    "hidden",
+    !(rec.id !== "ghost" && rec.lowContrast)
+  );
+  badge.textContent = rec.lowContrast ? "\u26A0 low contrast " + rec.contrast + ":1" : "";
+  const info = [];
+  if (rec.id !== "ghost") {
+    info.push(rec.hasTokens ? "Token colors imported." : "No token colors in this theme \u2014 Ghost syntax colors kept.");
+    if (rec.skippedScopesCount)
+      info.push(rec.skippedScopesCount + " scopes skipped (no GhostIDE equivalent).");
+    if (rec.skippedUiCount)
+      info.push(rec.skippedUiCount + " UI colors not applied.");
+  } else {
+    info.push("Built-in theme. Import a VS Code .json theme file to add your own.");
+  }
+  $("themeInfo").textContent = info.join(" ");
+  $("themeDeleteBtn").classList.toggle(
+    "hidden",
+    rec.id === "ghost"
+  );
+}
+$("setTheme").onchange = (e) => {
+  settings.themeId = e.target.value;
+  saveSettings();
+  applyTheme();
+};
+$("themeImportBtn").onclick = () => $("themeFile").click();
+$("themeFile").addEventListener("change", async (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  let raw;
+  try {
+    raw = JSON.parse(await f.text());
+  } catch (err) {
+    $("themeInfo").textContent = "Import failed: " + f.name + " is not valid JSON. Theme unchanged.";
+    return;
+  }
+  const rec = convertVsCodeTheme(
+    raw,
+    "vscode-" + Date.now()
+  );
+  if (rec.error) {
+    $("themeInfo").textContent = "Import failed: " + rec.error + ". Theme unchanged.";
+    return;
+  }
+  settings.importedThemes = (settings.importedThemes || []).concat([rec]);
+  settings.themeId = rec.id;
+  saveSettings();
+  applyTheme();
+});
+$("themeDeleteBtn").onclick = () => {
+  const rec = activeThemeRecord();
+  if (rec.id === "ghost") return;
+  settings.importedThemes = (settings.importedThemes || []).filter((r) => r.id !== rec.id);
+  delete themeExtCache[rec.id];
+  settings.themeId = "ghost";
+  saveSettings();
+  applyTheme();
+};
+function applyProseFont() {
+  const stack = proseFontStack(settings.proseFont);
+  if (stack) document.documentElement.style.setProperty("--ghost-prose-font", stack);
+  else document.documentElement.style.removeProperty("--ghost-prose-font");
+}
+$("setProseFont").value = settings.proseFont || "default";
+$("setProseFont").onchange = (e) => {
+  settings.proseFont = e.target.value;
+  saveSettings();
+  applyProseFont();
+};
+applyProseFont();
+applyTheme();
 var actx = null;
 function playNotifySound() {
   const spec = beepSpec(settings.notifySound);

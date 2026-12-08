@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.44.0";
+    static final String VERSION = "3.45.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -8011,6 +8011,8 @@ public final class IdeServer {
             String type = asset.endsWith(".html") ? "text/html"
                 : asset.endsWith(".css") ? "text/css"
                 : asset.endsWith(".js") ? "text/javascript"
+                : asset.endsWith(".woff2") ? "font/woff2"
+                : asset.endsWith(".woff") ? "font/woff"
                 : "application/octet-stream";
             writeHead(out, 200, type, data.length);
             out.write(data);
