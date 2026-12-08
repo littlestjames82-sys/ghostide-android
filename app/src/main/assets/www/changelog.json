@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.55.0",
+   "date": "Dec 8, 2026",
+   "goal": "Scheduled encrypted backups",
+   "summary": "Scheduled encrypted backups (Wave 3). The Encrypted backup panel gains a schedule section (@@SCHEDBACKUP@@ pure block + renderSchedBackup glue in the existing backup panel - no new panel; the section is a view + editor o"
+  },
+  {
    "version": "3.54.0",
    "date": "Dec 8, 2026",
    "goal": "Code health scan",

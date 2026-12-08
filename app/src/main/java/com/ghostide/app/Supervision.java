@@ -127,7 +127,8 @@ public final class Supervision {
         if (raw == null) return "";
         if (raw.equals("agent") || raw.equals("plan")
                 || raw.equals("tests")
-                || raw.equals("models"))
+                || raw.equals("models")
+                || raw.equals("backup"))
             return raw;
         return "";
     }
@@ -155,6 +156,8 @@ public final class Supervision {
             what = "Fix-my-tests run";
         else if ("models".equals(kind))
             what = "Model download";
+        else if ("backup".equals(kind))
+            what = "Scheduled backup";
         else what = "Agent run";
         return what + (ok ? " finished" : " failed");
     }

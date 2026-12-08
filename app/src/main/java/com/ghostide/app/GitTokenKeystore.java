@@ -41,6 +41,16 @@ final class GitTokenKeystore {
         return forFile(ctx, "ssh-keys.dat");
     }
 
+    /* v3.55.0: the scheduled-backup passphrase store
+       (backup-sched.dat) - one passphrase per
+       workspace, keyed by the workspace's wskey,
+       encrypted exactly like git tokens. The web
+       layer can save one and ask whether one exists;
+       only the server reads it back, at backup time. */
+    static GitTokenStore forBackup(Context ctx) {
+        return forFile(ctx, "backup-sched.dat");
+    }
+
     private static GitTokenStore forFile(Context ctx,
             String name) {
         return new GitTokenStore(

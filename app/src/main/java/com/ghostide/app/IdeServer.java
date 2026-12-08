@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.54.0";
+    static final String VERSION = "3.55.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -2217,6 +2217,158 @@ public final class IdeServer {
         if (path.equals("/api/backup/inspect")
                 && method.equals("POST")) {
             backupService.inspect(out, body);
+            return;
+        }
+        if (path.equals("/api/backup/schedule")
+                && method.equals("GET")) {
+            // v3.55.0: this workspace's backup
+            // schedule state. The saved passphrase is
+            // never in the response - only whether
+            // one exists. Not in sshAllowed: refuses
+            // while an SSH workspace is active.
+            sendJson(out, schedStateJson());
+            return;
+        }
+        if (path.equals("/api/backup/schedule")
+                && method.equals("POST")) {
+            // v3.55.0: save the schedule (or record
+            // a restore drill). The passphrase is
+            // write-only: it goes into the Keystore
+            // token store here and no route returns
+            // it.
+            try {
+                Map<String, Object> scD = Json.obj(
+                    Json.parse(new String(body,
+                        StandardCharsets.UTF_8)));
+                String wsStr = workspace
+                    .getAbsolutePath();
+                if ("drill".equals(Json.str(
+                        scD, "action", ""))) {
+                    String rel = Json.str(
+                        scD, "path", "");
+                    String name = rel.substring(
+                        rel.lastIndexOf('/') + 1);
+                    File drillFile = new File(new File(
+                        workspace, "backups"), name);
+                    if (!rel.equals("backups/" + name)
+                            || !BackupSchedule
+                                .isSchedName(name)
+                            || !drillFile.isFile())
+                        throw new Exception(
+                            "not a scheduled backup "
+                            + "of this workspace");
+                    synchronized (
+                            BackupScheduleStore.class) {
+                        Map<String, Object> store =
+                            BackupScheduleStore.load(
+                                BackupScheduleStore
+                                    .fileIn(
+                                        ctx.getFilesDir()));
+                        Map<String, Object> entry =
+                            BackupScheduleStore.entry(
+                                store, wsStr);
+                        entry.put("lastRestoreTs",
+                            (double) (System
+                                .currentTimeMillis()
+                                / 1000L));
+                        entry.put("lastRestoreFile",
+                            name);
+                        BackupScheduleStore.save(
+                            BackupScheduleStore.fileIn(
+                                ctx.getFilesDir()),
+                            store);
+                    }
+                    sendJson(out, schedStateJson());
+                    return;
+                }
+                synchronized (BackupScheduleStore.class) {
+                    Map<String, Object> store =
+                        BackupScheduleStore.load(
+                            BackupScheduleStore.fileIn(
+                                ctx.getFilesDir()));
+                    Map<String, Object> entry =
+                        BackupScheduleStore.entry(
+                            store, wsStr);
+                    if (scD.containsKey("pausedAll"))
+                        store.put("pausedAll",
+                            BackupScheduleStore.boolOf(
+                                scD, "pausedAll",
+                                false));
+                    Object cfgRaw = scD.get("cfg");
+                    if (cfgRaw instanceof Map) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> cfgMap =
+                            (Map<String, Object>) cfgRaw;
+                        entry.put("cfg",
+                            BackupScheduleStore
+                                .cleanCfg(cfgMap));
+                    }
+                    if (BackupScheduleStore.boolOf(
+                            scD, "clearPassphrase",
+                            false)) {
+                        try {
+                            GitTokenKeystore
+                                .forBackup(ctx).remove(
+                                    BackupSchedule.wskey(
+                                        wsStr));
+                        } catch (Exception ignored) { }
+                    }
+                    String pw = Json.str(scD,
+                        "passphrase", "");
+                    if (!pw.isEmpty()) {
+                        if (pw.length() < 8)
+                            throw new Exception(
+                                "passphrase needs at "
+                                + "least 8 characters");
+                        GitTokenKeystore.forBackup(ctx)
+                            .put(BackupSchedule.wskey(
+                                wsStr), pw);
+                    }
+                    BackupScheduleStore.save(
+                        BackupScheduleStore.fileIn(
+                            ctx.getFilesDir()), store);
+                }
+                BackupAlarm.arm(ctx);
+                sendJson(out, schedStateJson());
+            } catch (Exception e) {
+                sendJson(out, 400, "{\"error\":"
+                    + Json.quote(msg(e)) + "}");
+            }
+            return;
+        }
+        if (path.equals("/api/backup/schedule/run")
+                && method.equals("POST")) {
+            // v3.55.0: Run now - a real backup
+            // stamped with the actual time, never
+            // back-dated to the missed slot.
+            String wsStr = workspace.getAbsolutePath();
+            Map<String, Object> store =
+                BackupScheduleStore.load(
+                    BackupScheduleStore.fileIn(
+                        ctx.getFilesDir()));
+            Map<String, Object> entry =
+                BackupScheduleStore.entry(store, wsStr);
+            Map<String, Object> cfg =
+                BackupScheduleStore.cfgOf(entry);
+            int freq = BackupSchedule.freqOf(
+                BackupScheduleStore.strOf(
+                    cfg, "freq", "off"));
+            long slot = BackupSchedule.latestSlot(freq,
+                (int) BackupScheduleStore.longOf(
+                    cfg, "weekday", 0),
+                (int) BackupScheduleStore.longOf(
+                    cfg, "hour", 2),
+                (int) BackupScheduleStore.longOf(
+                    cfg, "minute", 0),
+                System.currentTimeMillis() / 1000L);
+            Map<String, Object> rec =
+                BackupScheduleRunner.runOne(ctx, wsStr,
+                    Math.max(slot, 0L), "manual-run");
+            String state = schedStateJson();
+            sendJson(out, state.substring(
+                    0, state.length() - 1)
+                + ",\"ran\":"
+                + schedHistoryEntryJson(rec) + "}");
             return;
         }
         if (path.equals("/api/pair/join")
@@ -4424,6 +4576,169 @@ public final class IdeServer {
             sb.append(TaskStore.toJson(sums.get(i)));
         }
         return sb.append("]").toString();
+    }
+
+    // ---- v3.55: scheduled encrypted backups ----
+    // Mirror of the desktop server's SCHED section:
+    // per-workspace schedules in
+    // filesDir/backup-schedules.json (BackupSchedule-
+    // Store), the passphrase in the Keystore token
+    // store (GitTokenKeystore.forBackup), runs through
+    // BackupService's own create path
+    // (BackupScheduleRunner), firing from an Android
+    // alarm (BackupAlarm). The routes are absent from
+    // sshAllowed, so they refuse while an SSH remote
+    // workspace is active.
+
+    private static String schedIso(long sec) {
+        if (sec <= 0) return null;
+        return new java.text.SimpleDateFormat(
+            "yyyy-MM-dd'T'HH:mm:ss",
+            java.util.Locale.US).format(
+                new java.util.Date(sec * 1000L));
+    }
+
+    private static String schedNumOrNull(long sec) {
+        return sec <= 0 ? "null" : Long.toString(sec);
+    }
+
+    private static String schedIsoOrNull(long sec) {
+        String iso = schedIso(sec);
+        return iso == null ? "null" : Json.quote(iso);
+    }
+
+    private String schedHistoryEntryJson(
+            Map<String, Object> h) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\"ts\":")
+            .append((long) BackupScheduleStore.longOf(
+                h, "ts", 0))
+            .append(",\"workspace\":").append(Json.quote(
+                BackupScheduleStore.strOf(
+                    h, "workspace", "")))
+            .append(",\"name\":").append(Json.quote(
+                BackupScheduleStore.strOf(
+                    h, "name", "")))
+            .append(",\"ok\":").append(
+                BackupScheduleStore.boolOf(
+                    h, "ok", false))
+            .append(",\"reason\":").append(Json.quote(
+                BackupScheduleStore.strOf(
+                    h, "reason", "")))
+            .append(",\"file\":");
+        String f = BackupScheduleStore.strOf(
+            h, "file", null);
+        sb.append(f == null ? "null" : Json.quote(f));
+        sb.append(",\"source\":").append(Json.quote(
+            BackupScheduleStore.strOf(
+                h, "source", "")))
+            .append("}");
+        return sb.toString();
+    }
+
+    private String schedStateJson() {
+        String wsStr = workspace.getAbsolutePath();
+        Map<String, Object> store =
+            BackupScheduleStore.load(
+                BackupScheduleStore.fileIn(
+                    ctx.getFilesDir()));
+        Map<String, Object> entry =
+            BackupScheduleStore.entry(store, wsStr);
+        Map<String, Object> cfg =
+            BackupScheduleStore.cfgOf(entry);
+        int freq = BackupSchedule.freqOf(
+            BackupScheduleStore.strOf(cfg, "freq",
+                "off"));
+        long now = System.currentTimeMillis() / 1000L;
+        long next = BackupSchedule.nextSlot(freq,
+            (int) BackupScheduleStore.longOf(
+                cfg, "weekday", 0),
+            (int) BackupScheduleStore.longOf(
+                cfg, "hour", 2),
+            (int) BackupScheduleStore.longOf(
+                cfg, "minute", 0), now);
+        boolean hasPw = false;
+        try {
+            hasPw = GitTokenKeystore.forBackup(ctx).has(
+                BackupSchedule.wskey(wsStr));
+        } catch (Exception ignored) { }
+        long lastRun = BackupScheduleStore.longOf(
+            entry, "lastRunTs", 0);
+        long missed = BackupScheduleStore.longOf(
+            entry, "missedSlot", 0);
+        long lastRestore = BackupScheduleStore.longOf(
+            entry, "lastRestoreTs", 0);
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\"ok\":true,\"platform\":\"phone\"")
+            .append(",\"workspace\":")
+            .append(Json.quote(wsStr))
+            .append(",\"pausedAll\":")
+            .append(BackupScheduleStore.boolOf(
+                store, "pausedAll", false))
+            .append(",\"cfg\":{\"freq\":")
+            .append(Json.quote(BackupSchedule.freqName(
+                freq)))
+            .append(",\"weekday\":")
+            .append(BackupScheduleStore.longOf(
+                cfg, "weekday", 0))
+            .append(",\"hour\":")
+            .append(BackupScheduleStore.longOf(
+                cfg, "hour", 2))
+            .append(",\"minute\":")
+            .append(BackupScheduleStore.longOf(
+                cfg, "minute", 0))
+            .append(",\"keep\":")
+            .append(BackupScheduleStore.longOf(
+                cfg, "keep",
+                BackupSchedule.KEEP_DEFAULT))
+            .append(",\"onChargeOnly\":")
+            .append(BackupScheduleStore.boolOf(
+                cfg, "onChargeOnly", false))
+            .append("}")
+            .append(",\"hasPassphrase\":").append(hasPw)
+            .append(",\"nextRun\":")
+            .append(schedNumOrNull(next))
+            .append(",\"nextRunIso\":")
+            .append(schedIsoOrNull(next))
+            .append(",\"lastRunTs\":")
+            .append(schedNumOrNull(lastRun))
+            .append(",\"lastRunIso\":")
+            .append(schedIsoOrNull(lastRun))
+            .append(",\"lastOk\":");
+        Object lastOk = entry.get("lastOk");
+        sb.append(lastOk instanceof Boolean
+            ? lastOk.toString() : "null");
+        sb.append(",\"lastReason\":").append(Json.quote(
+            BackupScheduleStore.strOf(
+                entry, "lastReason", "")))
+            .append(",\"missedSlot\":")
+            .append(schedNumOrNull(missed))
+            .append(",\"missedIso\":")
+            .append(schedIsoOrNull(missed))
+            .append(",\"lastRestoreTs\":")
+            .append(schedNumOrNull(lastRestore))
+            .append(",\"lastRestoreIso\":")
+            .append(schedIsoOrNull(lastRestore))
+            .append(",\"history\":[");
+        List<Object> hist =
+            BackupScheduleStore.history(store);
+        int shown = 0;
+        for (int i = hist.size() - 1; i >= 0
+                && shown < 10; i--) {
+            Object o = hist.get(i);
+            if (!(o instanceof Map)) continue;
+            @SuppressWarnings("unchecked")
+            Map<String, Object> h =
+                (Map<String, Object>) o;
+            if (!wsStr.equals(BackupScheduleStore.strOf(
+                    h, "workspace", "")))
+                continue;
+            if (shown > 0) sb.append(",");
+            sb.append(schedHistoryEntryJson(h));
+            shown++;
+        }
+        sb.append("]}");
+        return sb.toString();
     }
 
     // ---- v3.52: agent tree checkpoints ----

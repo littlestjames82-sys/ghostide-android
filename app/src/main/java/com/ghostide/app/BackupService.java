@@ -365,13 +365,22 @@ final class BackupService {
         }
     }
 
-    void create(OutputStream out, byte[] body)
-            throws IOException {
-        try {
-            Map<String, Object> bkD = Json.obj(Json.parse(
-                new String(body, StandardCharsets.UTF_8)));
-            String bkPw = Json.str(bkD, "passphrase", "");
-            if (bkPw.length() < 8)
+    /* v3.55.0: the outcome of one backup write, so
+       the scheduled-backup runner can create through
+       the very same code path as the route (same zip
+       set, same envelope, same caps and prechecks)
+       without an HTTP sink. */
+    static final class Result {
+        String name;
+        int files;
+        long bytes;
+        int size;
+    }
+
+    Result createBackup(String bkPw, boolean scheduled)
+            throws Exception {
+        {
+            if (bkPw == null || bkPw.length() < 8)
                 throw new IOException(
                     "passphrase needs at least 8 characters");
             java.io.ByteArrayOutputStream bkBuf =
@@ -423,16 +432,33 @@ final class BackupService {
             File bkDir = new File(workspace, "backups");
             bkDir.mkdirs();
             String bkName = "ghostide-backup-"
+                + (scheduled ? "sched-" : "")
                 + new java.text.SimpleDateFormat(
                     "yyyyMMdd-HHmmss", java.util.Locale.US)
                     .format(new java.util.Date())
                 + ".ghostbak";
             writeFile(new File(bkDir, bkName), bkEnv);
+            Result bkRes = new Result();
+            bkRes.name = bkName;
+            bkRes.files = bkCount;
+            bkRes.bytes = bkTotal;
+            bkRes.size = bkEnv.length();
+            return bkRes;
+        }
+    }
+
+    void create(OutputStream out, byte[] body)
+            throws IOException {
+        try {
+            Map<String, Object> bkD = Json.obj(Json.parse(
+                new String(body, StandardCharsets.UTF_8)));
+            String bkPw = Json.str(bkD, "passphrase", "");
+            Result bkRes = createBackup(bkPw, false);
             sink.send(out, "{\"ok\":true,\"path\":"
-                + Json.quote("backups/" + bkName)
-                + ",\"files\":" + bkCount
-                + ",\"bytes\":" + bkTotal
-                + ",\"size\":" + bkEnv.length() + "}");
+                + Json.quote("backups/" + bkRes.name)
+                + ",\"files\":" + bkRes.files
+                + ",\"bytes\":" + bkRes.bytes
+                + ",\"size\":" + bkRes.size + "}");
         } catch (Exception e) {
             sink.send(out, 400, "{\"error\":"
                 + Json.quote(msg(e)) + "}");

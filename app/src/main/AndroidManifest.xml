@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="253"
-    android:versionName="3.54.0"
+    android:versionCode="254"
+    android:versionName="3.55.0"
     package="com.ghostide.app">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -84,6 +84,18 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_ghost_info" />
         </receiver>
+
+        <!-- v3.55: the scheduled-backup alarm. The
+             only sender is the app's own PendingIntent
+             (BackupAlarm), so the receiver stays
+             unexported with no intent filter. Alarms
+             do not survive a reboot (no
+             RECEIVE_BOOT_COMPLETED permission is
+             taken); MainActivity re-arms on open and
+             missed slots are reported, never faked. -->
+        <receiver
+            android:name=".BackupAlarmReceiver"
+            android:exported="false" />
 
         <provider
             android:name=".GhostShareProvider"

@@ -197,6 +197,12 @@ public class MainActivity extends Activity {
            model downloaded or deleted last session is
            what the home screen shows now. */
         GhostWidgetProvider.refreshAll(this);
+        /* v3.55.0: scheduled backups - account for a
+           slot missed while the app was away (a
+           reboot clears the alarm; there is no
+           BOOT_COMPLETED permission in this build)
+           and re-arm the next one. */
+        BackupAlarm.onAppOpen(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         /* v3.41.0: a Java crash last session left its
