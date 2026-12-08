@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.37.0",
+   "date": "Dec 8, 2026",
+   "goal": "Home-screen shortcuts + widget (recent projects, model status)",
+   "summary": "Both trains bumped together per check_versions.py: 3.36.0 -> 3.37.0, Android versionCode 235 -> 236; the five Python health-version pins moved to 3.37.0, the cycle1 update-feed fixture moved ahead one train to 3.38.0, an"
+  },
+  {
    "version": "3.36.0",
    "date": "Dec 8, 2026",
    "goal": "On-device JavaScript run (bundled QuickJS-NG)",

@@ -49,6 +49,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * GhostIDE - standalone offline AI code editor for Android.
@@ -109,6 +110,15 @@ public class MainActivity extends Activity {
     private volatile boolean appForeground = false;
     private static volatile boolean approvalOpenRequested =
         false;
+    /* v3.37.0: home-screen shortcut target, same
+       one-shot pattern as the approval flag: a shortcut
+       or widget tap can cold-start the app (or land on
+       a fresh instance), so the target waits here until
+       the page polls takeShortcutTarget() after boot.
+       Values: "ws:<workspace path>" or "newfile";
+       empty when nothing is pending. */
+    private static volatile String pendingShortcutTarget =
+        "";
     private final Handler uiHandler = new Handler();
     private Runnable downloadPoll;
 
@@ -151,7 +161,13 @@ public class MainActivity extends Activity {
             });
         }
         noteApprovalIntent(getIntent());
+        noteShortcutIntent(getIntent());
         handleShareIntent(getIntent());
+        /* v3.37.0: the widget names the model from
+           Models' own records; refresh it at boot so a
+           model downloaded or deleted last session is
+           what the home screen shows now. */
+        GhostWidgetProvider.refreshAll(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         seedWorkspace();
@@ -1114,6 +1130,7 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         noteApprovalIntent(intent);
+        noteShortcutIntent(intent);
         handleShareIntent(intent);
     }
 
@@ -1140,6 +1157,31 @@ public class MainActivity extends Activity {
                 Supervision.EXTRA_APPROVAL, false)) {
             approvalOpenRequested = true;
             intent.removeExtra(Supervision.EXTRA_APPROVAL);
+        }
+    }
+
+    /* v3.37.0: note a home-screen shortcut / widget
+       intent for the page. The workspace extra is
+       consumed (removed) so a config-change relaunch
+       cannot replay it; the widget also learns the
+       opened project from the tap itself, so it stays
+       right even before the page boots and reports. */
+    private void noteShortcutIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (GhostShortcuts.ACTION_OPEN_WORKSPACE
+                .equals(action)) {
+            String path = intent.getStringExtra(
+                GhostShortcuts.EXTRA_WORKSPACE);
+            intent.removeExtra(GhostShortcuts.EXTRA_WORKSPACE);
+            if (path != null && !path.isEmpty()) {
+                pendingShortcutTarget = "ws:" + path;
+                GhostShortcuts.noteOpened(this, path);
+                GhostWidgetProvider.refreshAll(this);
+            }
+        } else if (GhostShortcuts.ACTION_NEW_FILE
+                .equals(action)) {
+            pendingShortcutTarget = "newfile";
         }
     }
 
@@ -1285,6 +1327,56 @@ public class MainActivity extends Activity {
             boolean was = approvalOpenRequested;
             approvalOpenRequested = false;
             return was;
+        }
+
+        /**
+         * v3.37.0: the pending home-screen shortcut
+         * target, once: "ws:<path>" for a project
+         * shortcut / widget tap, "newfile" for the
+         * static New file shortcut, "" when none. The
+         * page polls this only after boot AND session
+         * restore complete, so the shortcut lands on a
+         * settled IDE; reading clears the target.
+         */
+        @android.webkit.JavascriptInterface
+        public String takeShortcutTarget() {
+            String was = pendingShortcutTarget;
+            pendingShortcutTarget = "";
+            return was == null ? "" : was;
+        }
+
+        /**
+         * v3.37.0: the web layer's launcher report -
+         * JSON {"recents": [paths, most recent first],
+         * "current": "<workspace path or on-device>"}.
+         * The shell publishes the dynamic project
+         * shortcuts from it and refreshes the widget's
+         * project state (GhostShortcuts). Malformed
+         * reports are dropped silently: shortcuts are a
+         * convenience, never a boot dependency.
+         */
+        @android.webkit.JavascriptInterface
+        public void updateLauncherState(final String json) {
+            try {
+                Map<String, Object> m = Json.obj(
+                    Json.parse(json == null ? "" : json));
+                List<String> recents = new ArrayList<>();
+                for (Object o : Json.arr(m.get("recents"))) {
+                    if (o instanceof String
+                            && !((String) o).isEmpty())
+                        recents.add((String) o);
+                }
+                final List<String> rs = recents;
+                final String cur = Json.str(m, "current", "");
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        GhostShortcuts.publish(
+                            MainActivity.this, rs, cur);
+                        GhostWidgetProvider.refreshAll(
+                            MainActivity.this);
+                    }
+                });
+            } catch (Exception ignored) {}
         }
 
         /* Mobile Cycle 2 (M4): git account tokens. The

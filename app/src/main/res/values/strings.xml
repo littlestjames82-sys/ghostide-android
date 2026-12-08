@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">GhostIDE</string>
+    <!-- v3.37.0: home-screen shortcuts + widget -->
+    <string name="shortcut_new_file_short">New file</string>
+    <string name="shortcut_new_file_long">Create a new file in the current workspace</string>
+    <string name="widget_name">GhostIDE project</string>
+    <string name="widget_description">Your most recent GhostIDE project and the on-device model status. Tap to open the app.</string>
 </resources>

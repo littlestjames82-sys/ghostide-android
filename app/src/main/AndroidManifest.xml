@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="235"
-    android:versionName="3.36.0"
+    android:versionCode="236"
+    android:versionName="3.37.0"
     package="com.ghostide.app">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -51,7 +51,32 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- v3.37: static app shortcuts (long-press
+                 the launcher icon); the dynamic
+                 per-project shortcuts are published at
+                 runtime by GhostShortcuts. App shortcuts
+                 need no permission. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- v3.37: home-screen widget (most recent
+             project + on-device model status). The
+             APPWIDGET_UPDATE broadcast comes from the
+             system, so the receiver stays unexported
+             like the rest of the shell. -->
+        <receiver
+            android:name=".GhostWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_ghost_info" />
+        </receiver>
 
         <provider
             android:name=".GhostShareProvider"

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v3.37.0: the home-screen widget surface. Three
+     lines, all set from GhostWidgetProvider: the
+     project (or an honest stand-in), when it was last
+     opened, and the on-device model status. The whole
+     surface is the tap target (widget_root). -->
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_bg"
+    android:padding="12dp">
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="👻 GhostIDE"
+        android:textSize="12sp"
+        android:textColor="#7BD88F" />
+    <TextView
+        android:id="@+id/widget_project"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="No project yet"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:textColor="#FFFFFF"
+        android:maxLines="1"
+        android:ellipsize="end" />
+    <TextView
+        android:id="@+id/widget_detail"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Tap to open GhostIDE"
+        android:textSize="12sp"
+        android:textColor="#B9BEC7" />
+    <TextView
+        android:id="@+id/widget_model"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Model: status unavailable"
+        android:textSize="12sp"
+        android:textColor="#B9BEC7"
+        android:maxLines="1"
+        android:ellipsize="end" />
+</LinearLayout>

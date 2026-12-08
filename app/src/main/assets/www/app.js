@@ -10294,11 +10294,11 @@ document.addEventListener("click", (e) => {
   if (!m.classList.contains("hidden") && !m.contains(e.target) && e.target.id !== "wsBtn")
     m.classList.add("hidden");
 });
-async function switchWorkspace(p) {
+async function switchWorkspace(p, quiet) {
   const d = await postJson("/api/workspace", { path: p });
   if (d.error) {
-    alert(d.error);
-    return;
+    if (!quiet) alert(d.error);
+    return false;
   }
   wsRecents = [
     d.workspace,
@@ -10308,6 +10308,7 @@ async function switchWorkspace(p) {
     "ghostide-recent-workspaces",
     JSON.stringify(wsRecents)
   );
+  pushLauncherState();
   if (splitFile) closeSplit();
   tabOrder.length = 0;
   tabStates.clear();
@@ -10324,7 +10325,126 @@ async function switchWorkspace(p) {
   refreshWsLabel();
   loadFiles();
   refreshTrustUI(true);
+  return true;
 }
+function shortcutBaseName(p) {
+  if (!p) return "";
+  const parts = String(p).split("/").filter((x) => x.length);
+  return parts.length ? parts[parts.length - 1] : String(p);
+}
+function shortcutParseTarget(raw) {
+  if (!raw) return null;
+  if (raw === "newfile") return { kind: "newfile" };
+  if (raw.indexOf("ws:") === 0 && raw.length > 3)
+    return { kind: "workspace", path: raw.slice(3) };
+  return null;
+}
+function shortcutDropRecent(path) {
+  const before = wsRecents.length;
+  wsRecents = wsRecents.filter((x) => x !== path);
+  if (wsRecents.length === before) return false;
+  try {
+    localStorage.setItem(
+      "ghostide-recent-workspaces",
+      JSON.stringify(wsRecents)
+    );
+  } catch (e) {
+  }
+  return true;
+}
+async function pushLauncherState() {
+  try {
+    if (!window.GhostNative || !window.GhostNative.updateLauncherState)
+      return false;
+    let cur = "";
+    try {
+      const r = await fetch("/api/workspace");
+      const d = await r.json();
+      cur = d.workspace || "";
+    } catch (e) {
+    }
+    window.GhostNative.updateLauncherState(JSON.stringify({
+      recents: wsRecents.slice(0, 6),
+      current: cur
+    }));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+var shortcutHandled = false;
+async function applyShortcutTarget(t) {
+  if (!t) return "none";
+  if (t.kind === "newfile") {
+    const b = $("newFileBtn");
+    if (b) b.click();
+    return "newfile";
+  }
+  if (t.kind !== "workspace") return "none";
+  let cur = "";
+  try {
+    const r = await fetch("/api/workspace");
+    const d = await r.json();
+    cur = d.workspace || "";
+  } catch (e) {
+  }
+  if (cur && cur === t.path) {
+    addMsg("SYSTEM", "\u{1F4C2} Already in " + shortcutBaseName(t.path) + " - opened from the home screen.");
+    return "already";
+  }
+  const ok = await switchWorkspace(t.path, true);
+  if (ok) {
+    addMsg("SYSTEM", "\u{1F4C2} Opened " + shortcutBaseName(t.path) + " from the home-screen shortcut.");
+    return "opened";
+  }
+  shortcutDropRecent(t.path);
+  pushLauncherState();
+  addMsg("SYSTEM", "\u{1F4C2} " + shortcutBaseName(t.path) + " is not available on this device anymore, so the shortcut opened your usual home instead. It has been taken off the shortcut list.");
+  return "stale";
+}
+function shortcutPollOnce() {
+  try {
+    if (shortcutHandled) return true;
+    if (!window.__ghostBooted || !window.__ghostRestoreDone) return false;
+    if (!window.GhostNative || !window.GhostNative.takeShortcutTarget) {
+      shortcutHandled = true;
+      return true;
+    }
+    const raw = window.GhostNative.takeShortcutTarget();
+    if (!raw) return false;
+    shortcutHandled = true;
+    const t = shortcutParseTarget(raw);
+    if (t) applyShortcutTarget(t);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+function shortcutPollChain(left) {
+  if (shortcutHandled) return;
+  if (shortcutPollOnce()) return;
+  if (left > 0)
+    setTimeout(() => shortcutPollChain(left - 1), 600);
+}
+setTimeout(() => shortcutPollChain(40), 800);
+setTimeout(() => {
+  pushLauncherState();
+}, 2500);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    shortcutHandled = false;
+    shortcutPollChain(6);
+  }
+});
+window.__ghostShortcuts = {
+  shortcutBaseName,
+  shortcutParseTarget,
+  shortcutDropRecent,
+  pushLauncherState,
+  applyShortcutTarget,
+  shortcutPollOnce,
+  getRecents: () => wsRecents.slice()
+};
 $("findBtn").onclick = () => $("findPanel").classList.toggle("hidden");
 $("findClose").onclick = () => $("findPanel").classList.add("hidden");
 try {
@@ -17528,6 +17648,8 @@ function saveSession() {
       activateTab(s.current);
     }
   } catch (e) {
+  } finally {
+    window.__ghostRestoreDone = true;
   }
 })();
 $("toolRename").onclick = async () => {

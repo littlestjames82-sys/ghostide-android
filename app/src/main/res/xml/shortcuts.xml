@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v3.37.0: static app shortcuts (long-press the
+     launcher icon). The dynamic per-project shortcuts
+     are published at runtime by GhostShortcuts; this
+     file carries the one static entry, "New file",
+     whose intent MainActivity notes and the web layer
+     acts on after boot (it clicks the real New file
+     button, so the flow is the app's own). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_file"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_file_short"
+        android:shortcutLongLabel="@string/shortcut_new_file_long">
+        <intent
+            android:action="com.ghostide.app.action.NEW_FILE"
+            android:targetPackage="com.ghostide.app"
+            android:targetClass="com.ghostide.app.MainActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+</shortcuts>
