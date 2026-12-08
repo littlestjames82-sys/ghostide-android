@@ -34,6 +34,12 @@ header {
 }
 .brand { font-size: 16px; }
 .tag { color: var(--ink-dim); font-size: 12px; margin-left: 6px; }
+/* v3.39.0: the chat-header model switcher. Compact
+   enough for the phone sheet's head row; the state
+   span carries the switching / failed words. */
+.modelsel { max-width: 168px; font-size: 12px; padding: 3px 6px; border-radius: 8px; background: var(--raise); color: #dfe3ea; border: 1px solid var(--line); }
+.modelsel:disabled { opacity: 0.6; }
+#chatModelState { font-size: 11px; }
 .current-file { color: var(--ink-soft); font-family: ui-monospace, monospace; font-size: 13px; flex: 1; text-align: center; }
 .header-right { display: flex; align-items: center; gap: 10px; }
 /* v1.49 polish: tonal secondaries; the bright green is

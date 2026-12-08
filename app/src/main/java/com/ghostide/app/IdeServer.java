@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.38.0";
+    static final String VERSION = "3.39.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -3425,8 +3425,26 @@ public final class IdeServer {
             return;
         }
         if (path.equals("/api/model/switch")) {
-            sendJson(out, 400, "{\"error\":\"On the phone, switch "
-                + "models from the app menu (Models) instead.\"}");
+            // v3.39.0: the chat header's model switcher.
+            // GET lists the native store's variants
+            // (the Models selection is the source of
+            // truth); POST {id} swaps the loaded model
+            // IN PLACE - no WebView reload, so the
+            // conversation the page holds is untouched.
+            // Before v3.39.0 this route only refused,
+            // pointing at the app menu's Models screen
+            // (which still works and still reloads).
+            if (method.equals("GET")) {
+                sendJson(out, chatModelsJson());
+            } else if (method.equals("POST")) {
+                Map<String, Object> d = Json.obj(Json.parse(
+                    new String(body, StandardCharsets.UTF_8)));
+                sendJson(out, switchChatModelJson(
+                    Json.str(d, "id", "")));
+            } else {
+                sendJson(out, 400,
+                    "{\"error\":\"method not allowed\"}");
+            }
             return;
         }
         if (path.equals("/api/chat")) {
@@ -3451,6 +3469,120 @@ public final class IdeServer {
     }
 
     // ---------------- AI endpoints ----------------
+
+    /* v3.39.0: mid-chat model switching. One model is
+       loaded at a time (LlamaBrain holds a single
+       handle; its load() frees the previous model
+       first and is synchronized with generate(), so a
+       swap can never interleave with a generation -
+       it waits for the in-flight one, and the web
+       layer refuses to even ask while a chat reply
+       streams or an agent run is active). The swap
+       lock serializes concurrent switch requests. */
+    private final Object modelSwitchLock = new Object();
+
+    private static String phoneModelDisplay(String id) {
+        return "qwen2.5-coder-" + id + " (on-device)";
+    }
+
+    private String chatModelsJson() {
+        Models.Variant active = Models.selected(ctx);
+        StringBuilder b = new StringBuilder();
+        b.append("{\"ok\":true,\"platform\":\"phone\"")
+         .append(",\"ctxTokens\":").append(MainActivity.N_CTX)
+         .append(",\"activeId\":").append(Json.quote(active.id))
+         .append(",\"activeName\":").append(Json.quote(modelName))
+         .append(",\"models\":[");
+        for (int i = 0; i < Models.ALL.length; i++) {
+            Models.Variant v = Models.ALL[i];
+            if (i > 0) b.append(',');
+            b.append("{\"id\":").append(Json.quote(v.id))
+             .append(",\"label\":").append(Json.quote(v.label))
+             .append(",\"bytes\":").append(v.bytes)
+             .append(",\"installed\":")
+             .append(Models.ready(ctx, v))
+             .append(",\"active\":")
+             .append(v.id.equals(active.id))
+             .append(",\"ctxTokens\":")
+             .append(MainActivity.N_CTX)
+             .append('}');
+        }
+        b.append("]}");
+        return b.toString();
+    }
+
+    private String switchChatModelJson(String id) {
+        synchronized (modelSwitchLock) {
+            Models.Variant target = null;
+            for (Models.Variant v : Models.ALL)
+                if (v.id.equals(id)) target = v;
+            if (target == null)
+                return "{\"error\":" + Json.quote(
+                    "unknown model: " + id)
+                    + ",\"restored\":true}";
+            if (!Models.ready(ctx, target))
+                return "{\"error\":\"that model is not "
+                    + "downloaded yet\",\"restored\":true}";
+            Models.Variant prev = Models.selected(ctx);
+            if (target.id.equals(prev.id)) {
+                return "{\"ok\":true,\"already\":true"
+                    + ",\"activeId\":"
+                    + Json.quote(prev.id)
+                    + ",\"modelName\":"
+                    + Json.quote(modelName) + "}";
+            }
+            /* The load marker is MainActivity's crash
+               guard: if the app dies mid-load, the
+               next start falls back to the safe model
+               instead of retrying a load that killed
+               it. Set for the swap, cleared when the
+               swap settles either way. */
+            android.content.SharedPreferences prefs =
+                ctx.getSharedPreferences("ghostide",
+                    Context.MODE_PRIVATE);
+            prefs.edit().putString("loadMarker",
+                target.id).apply();
+            Models.select(ctx, target.id);
+            boolean ok = brain.load(
+                Models.file(ctx, target).getAbsolutePath(),
+                MainActivity.N_CTX);
+            if (ok) {
+                prefs.edit().remove("loadMarker").apply();
+                modelName = phoneModelDisplay(target.id);
+                return "{\"ok\":true,\"activeId\":"
+                    + Json.quote(target.id)
+                    + ",\"modelName\":"
+                    + Json.quote(modelName) + "}";
+            }
+            String err = brain.loadError();
+            /* Roll back: restore the selection and
+               reload the previous model. The answer
+               says plainly whether that worked. */
+            Models.select(ctx, prev.id);
+            boolean restored = false;
+            if (Models.ready(ctx, prev)) {
+                restored = brain.load(
+                    Models.file(ctx, prev)
+                        .getAbsolutePath(),
+                    MainActivity.N_CTX);
+                if (restored)
+                    modelName = phoneModelDisplay(prev.id);
+            }
+            prefs.edit().remove("loadMarker").apply();
+            return "{\"error\":" + Json.quote(
+                "the new model did not load" +
+                (err == null || err.isEmpty()
+                    ? "" : ": " + err) +
+                (restored
+                    ? "; switched back to " + prev.label
+                    : "; the previous model could not "
+                      + "be reloaded either - reopen "
+                      + "the app to recover"))
+                + ",\"restored\":" + restored
+                + ",\"activeId\":"
+                + Json.quote(prev.id) + "}";
+        }
+    }
 
     private void handleChat(final OutputStream out, byte[] body)
             throws IOException {

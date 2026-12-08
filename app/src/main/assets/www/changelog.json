@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.39.0",
+   "date": "Dec 8, 2026",
+   "goal": "Mid-chat model switching (keep chat + project context)",
+   "summary": "Both trains bumped together per check_versions.py: 3.38.0 -> 3.39.0, Android versionCode 237 -> 238; the five Python health-version pins moved to 3.39.0, the cycle1 update-feed fixture moved ahead one train to 3.40.0, and the apkupdate fixture shifted one train (installed 237, manifest 3.39.0 / code 238, snooze-next 239); the alerts + launcher harness version pins moved to 3.39.0 / 238. The chat header's static \"Qwen2.5-Coder 7B \u00b7 local\" tag (stale on any other model) is now a picker over the INSTALLED local models with a state span. Before this build: on the phone the model lived entirely in the native layer - Models (SharedPreferences \"modelVariant\") is the source of truth, LlamaBrain holds ONE handle (load() frees the previous model first and is synchronized with generate()), and the app menu's Use action swapped via brain.free() + loadModelAndStart(), which replaces the whole WebView page, so the conversation survived only because history is localStorage-persisted; IdeServer's /api/model/switch route existed but only refused, pointing at the app menu. On desktop, server.py's MODEL / MODEL_NAME are the source of truth and /api/models/active set the active model and terminated the running llama-server but never restarted it (\"use Start model to load it\"); chat context assembly was windowHistory(history, settings.historyTurns) with no model-window fit at all."
+  },
+  {
    "version": "3.38.0",
    "date": "Dec 8, 2026",
    "goal": "Background completion alerts (agent runs, model downloads)",
