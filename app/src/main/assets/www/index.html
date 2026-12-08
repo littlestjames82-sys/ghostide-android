@@ -43,7 +43,9 @@ setTimeout(function () {
 </script>
 </head>
 <body>
-<div id="errBanner" class="hidden"></div>
+<div id="errBanner" class="hidden" role="alert"></div>
+<div id="a11yLive" class="vh" role="status" aria-live="polite"></div>
+<div id="a11yAlert" class="vh" role="alert"></div>
 <header>
   <div class="brand">👻 <strong>GhostIDE</strong> <span class="tag" id="brandTag">offline AI editor</span></div>
   <div class="current-file" id="currentFile">no file open</div>
@@ -70,21 +72,21 @@ setTimeout(function () {
 </header>
 <main>
   <aside id="files" aria-label="Files panel">
-    <div class="panel-head"><span id="filesHeadTxt">FILES</span> <span><button id="wsBtn" title="Open a different folder (desktop)" aria-label="Open a different folder">📂</button> <button id="treeSortBtn" title="Toggle the file tree order: server order or A-Z">⇅</button> <button id="newFileBtn" title="New file">+ New</button></span></div>
-    <input id="fileFilter" type="text" placeholder="Filter files…">
+    <div class="panel-head"><span id="filesHeadTxt">FILES</span> <span><button id="wsBtn" title="Open a different folder (desktop)" aria-label="Open a different folder">📂</button> <button id="treeSortBtn" aria-label="Toggle file tree order" title="Toggle the file tree order: server order or A-Z">⇅</button> <button id="newFileBtn" title="New file">+ New</button></span></div>
+    <input id="fileFilter" aria-label="Filter files" type="text" placeholder="Filter files…">
     <div id="wsPath" class="hint"></div>
     <div id="watchFeed" class="dim"></div>
     <div class="dim">● changed on disk · ◆ uncommitted in git</div>
     <div id="fileTree"></div>
     <div id="gitPanel">
-      <div class="panel-head"><span id="gitHeadTxt">GIT</span> <span id="gitBranch" class="tag"></span> <button id="gitCopyStatus" title="Copy a one-line status summary (branch, distance, change count)">📋</button></div>
+      <div class="panel-head"><span id="gitHeadTxt">GIT</span> <span id="gitBranch" class="tag"></span> <button id="gitCopyStatus" aria-label="Copy git status summary" title="Copy a one-line status summary (branch, distance, change count)">📋</button></div>
       <div id="gitChanges" class="dim">checking…</div>
       <div id="gitMergeState" class="dim"></div>
       <div class="git-remote">
         <div class="dim">Branches</div>
         <div id="branchList" class="dim"></div>
         <div class="ghBtns">
-          <input id="branchName" placeholder="new branch name">
+          <input id="branchName" aria-label="New branch name" placeholder="new branch name">
           <button id="branchCreate">Create</button>
           <button id="branchCreateSwitch">Create + switch</button>
         </div>
@@ -103,13 +105,13 @@ setTimeout(function () {
         <div class="dim">Tags</div>
         <div id="tagList" class="dim"></div>
         <div class="ghBtns">
-          <input id="tagName" placeholder="new tag name (marks HEAD)">
+          <input id="tagName" aria-label="New tag name" placeholder="new tag name (marks HEAD)">
           <button id="tagCreate">Tag HEAD</button>
         </div>
         <div id="tagOut" class="dim"></div>
       </div>
       <div class="git-commit">
-        <input id="commitMsg" placeholder="Commit message">
+        <input id="commitMsg" aria-label="Commit message" placeholder="Commit message">
         <button id="commitBtn">Commit staged</button>
         <button id="gitAmend" title="Fold staged changes into the last commit; uses the message box if filled, otherwise keeps the old message">Amend last</button>
         <button id="gitReview" title="Pre-commit review: secrets, bug risks, dead code">🔍 Review</button>
@@ -123,15 +125,15 @@ setTimeout(function () {
         <div class="dim">Worktrees</div>
         <div id="wtList" class="dim"></div>
         <div class="ghBtns">
-          <input id="wtName" placeholder="new worktree name">
+          <input id="wtName" aria-label="New worktree name" placeholder="new worktree name">
           <button id="wtAdd">Add worktree</button>
         </div>
       </div>
       <div class="git-remote">
         <div class="dim">GitHub / remote</div>
-        <input id="ghToken" type="password" placeholder="GitHub token (stays on this device)">
+        <input id="ghToken" aria-label="GitHub token" type="password" placeholder="GitHub token (stays on this device)">
         <div id="ghTokenNote" class="dim hidden">Token is stored in secure device storage. Manage it in Settings, Git accounts.</div>
-        <input id="ghRemoteUrl" placeholder="Remote URL (https://github.com/you/repo.git)">
+        <input id="ghRemoteUrl" aria-label="Remote URL" placeholder="Remote URL (https://github.com/you/repo.git)">
         <label><input type="checkbox" id="ghFullClone"> Full clone (all history and branches)</label>
         <div class="dim">Clones are shallow by default: latest snapshot only (depth 1, one branch), so large repos stay fast. Fetch, pull and push work as usual.</div>
         <div class="ghBtns">
@@ -148,7 +150,7 @@ setTimeout(function () {
     <div class="hint">Files save for real, in the workspace folder.</div>
   </aside>
   <div id="dragFiles" class="dragHandle" title="Drag to resize"></div>
-  <section id="editorWrap">
+  <section id="editorWrap" aria-label="Editor">
     <div id="tabBar"></div>
     <div id="tabActions">
       <button id="tabCloseOthers">Close others</button>
@@ -159,7 +161,7 @@ setTimeout(function () {
       <div id="editor"></div>
       <div id="splitCol" class="hidden">
         <div class="split-head"><span id="splitName">no file</span>
-          <span><button id="splitSave">Save</button><button id="splitClose">✕</button></span></div>
+          <span><button id="splitSave">Save</button><button id="splitClose" aria-label="Close split pane">✕</button></span></div>
         <div id="editor2"></div>
       </div>
     </div>
@@ -167,14 +169,14 @@ setTimeout(function () {
       <div class="run-head"><span><span id="megaName">no file</span>
         <span id="megaBadge" title="Mega File Viewer (v3.31): files at or over 2,000,000 bytes open read-only, one 128 KB chunk at a time - the whole file is never loaded into the editor">Read-only — too large to edit</span>
         <span id="megaMeta" class="dim"></span></span>
-        <span><button id="megaClose">✕</button></span></div>
+        <span><button id="megaClose" aria-label="Close mega file viewer">✕</button></span></div>
       <div id="megaBar">
         <button id="megaStart">⏮ Start</button>
         <button id="megaPrev">◀ Prev chunk</button>
         <button id="megaNext">Next chunk ▶</button>
         <button id="megaEnd">End ⏭</button>
         <span id="megaRange" class="dim"></span>
-        <input id="megaFind" type="text" placeholder="Find in this chunk…">
+        <input id="megaFind" aria-label="Find in this chunk" type="text" placeholder="Find in this chunk…">
         <button id="megaFindBtn">Find</button>
         <span id="megaFindState" class="dim"></span>
       </div>
@@ -188,7 +190,7 @@ setTimeout(function () {
         <button id="runSave" title="Download the full pane output as a .log file">💾 Save output</button>
         <button id="runAsk" title="Put this output in the chat box so you can ask Ghost about it">💬 Ask Ghost</button>
         <button id="runFix" title="After a Verify run: draft an agent fix task from the gaps it found (fills the chat box, never sends)">🛠 Draft fix task</button>
-        <button id="runClose">✕</button></span></div>
+        <button id="runClose" aria-label="Close output pane">✕</button></span></div>
       <pre id="runOut" aria-live="polite"></pre>
       <div id="runProblems"></div>
     </div>
@@ -198,7 +200,7 @@ setTimeout(function () {
         <button id="dataPacks" title="List the packs in this workspace and delete one by name">🗂 Packs</button>
         <button id="dataPackView" title="Read a pack's prompt summary by its exact name">👁 View pack</button>
         <button id="dataAsk" title="Put this report in the chat box so you can ask Ghost about it">💬 Ask Ghost</button>
-        <button id="dataClose">✕</button></span></div>
+        <button id="dataClose" aria-label="Close data view">✕</button></span></div>
       <pre id="dataOut"></pre>
     </div>
     <div id="termPane" class="hidden">
@@ -209,17 +211,17 @@ setTimeout(function () {
         <button id="termCopy" title="Copy the pane output to the clipboard">📋 Copy</button>
         <button id="termClear" title="Clear the pane output (the session itself keeps running)">🧹 Clear</button>
         <button id="termReset">↺ Session</button>
-        <button id="termClose">✕</button></span></div>
+        <button id="termClose" aria-label="Close terminal">✕</button></span></div>
       <pre id="termOut"></pre>
       <div class="term-row">
         <span id="termPrompt">$</span>
-        <input id="termCmd" type="text" placeholder="type a command, Enter to run (↑/↓ for history)">
+        <input id="termCmd" aria-label="Terminal command" type="text" placeholder="type a command, Enter to run (↑/↓ for history)">
       </div>
     </div>
     <div id="inlineAiBar" class="hidden">
-      <input id="inlineAiInput" type="text" placeholder="Tell Ghost how to change the selection… (Enter = ask, Esc = close)">
+      <input id="inlineAiInput" aria-label="Tell Ghost how to change the selection" type="text" placeholder="Tell Ghost how to change the selection… (Enter = ask, Esc = close)">
       <button id="inlineAiGo">Ask Ghost</button>
-      <button id="inlineAiClose">✕</button>
+      <button id="inlineAiClose" aria-label="Close inline AI bar">✕</button>
     </div>
     <div id="inlineAiReview" class="hidden">
       <div class="run-head"><span>Ghost's rewrite — review before applying</span>
@@ -235,7 +237,7 @@ setTimeout(function () {
       <span id="cursorPos">Ln 1, Col 1</span>
       <span id="fileType"></span>
       <span id="largeChip" class="hidden" title="Large File Mode (v3.28): this file is at or over 200,000 characters, so syntax checks, LSP and autocomplete are off for it and line wrapping is disabled - editing, search and save stay fully on">Large file mode</span>
-      <button id="diagChip" class="hidden" title="Syntax problem - tap to jump to it">⚠</button>
+      <button id="diagChip" aria-label="Syntax problem - jump to it" class="hidden" title="Syntax problem - tap to jump to it">⚠</button>
       <button id="lspChip" class="hidden" title="Language servers">LSP</button>
       <button id="lineDup" title="Duplicate line (Alt+D)">⧉ line</button>
       <button id="lineUp" title="Move line up (Alt+Up)">↑ line</button>
@@ -252,13 +254,13 @@ setTimeout(function () {
   <div id="dragChat" class="dragHandle" title="Drag to resize"></div>
   <aside id="chat" aria-label="Ghost chat">
     <div id="sheetGrip" aria-hidden="true"></div>
-    <div class="panel-head"><span id="chatHeadTxt">GHOST CHAT</span> <span><select id="chatModelSel" class="modelsel" title="Chat model - switch without losing this conversation"><option value="">model…</option></select> <span id="chatModelState" class="dim"></span> <button id="fsDown" title="Smaller chat text">A-</button> <button id="fsUp" title="Bigger chat text">A+</button> <button id="chatToggle" aria-label="Collapse chat">▾</button></span></div>
+    <div class="panel-head"><span id="chatHeadTxt">GHOST CHAT</span> <span><select id="chatModelSel" aria-label="Chat model" class="modelsel" title="Chat model - switch without losing this conversation"><option value="">model…</option></select> <span id="chatModelState" class="dim"></span> <button id="fsDown" title="Smaller chat text">A-</button> <button id="fsUp" title="Bigger chat text">A+</button> <button id="chatToggle" aria-label="Collapse chat">▾</button></span></div>
     <div id="chatLog" role="log" aria-live="polite" aria-label="Chat messages"></div>
     <button id="jumpLatest" class="hidden">↓ Latest</button>
     <div class="chat-input">
-      <textarea id="chatText" rows="3" placeholder="Ask about your code… (Enter to send, Shift+Enter for newline)"></textarea>
+      <textarea id="chatText" aria-label="Message to Ghost" rows="3" placeholder="Ask about your code… (Enter to send, Shift+Enter for newline)"></textarea>
       <button id="mentionBtn" title="Attach a file to the message (@file)">@ File</button>
-      <button id="chatMic" title="Dictate a message (phone)">🎤</button>
+      <button id="chatMic" aria-label="Dictate a message" title="Dictate a message (phone)">🎤</button>
       <button id="chatSend" class="primary">Send</button>
     </div>
     <div id="voiceStatus" class="dim hidden" role="status"></div>
@@ -360,7 +362,7 @@ setTimeout(function () {
       <button id="summarizeBtn">Summarize chat</button>
       <button id="speakLastBtn">Speak last answer</button>
       <button id="exportChatBtn">⬇ Export chat</button>
-      <select id="exportFmt" title="Export format">
+      <select id="exportFmt" aria-label="Export format" title="Export format">
         <option value="md">Markdown</option>
         <option value="txt">Plain text</option>
         <option value="html">Web page</option>
@@ -378,8 +380,8 @@ setTimeout(function () {
   </aside>
 <div id="agentPill" class="hidden">
   <span id="agentPillTxt">🤖 Agent working…</span>
-  <button id="agentPillPause" title="Pause or resume the agent between steps">⏸</button>
-  <button id="agentPillStop" title="Stop the agent">■</button>
+  <button id="agentPillPause" aria-label="Pause or resume the agent" title="Pause or resume the agent between steps">⏸</button>
+  <button id="agentPillStop" aria-label="Stop the agent" title="Stop the agent">■</button>
 </div>
 </main>
 <div id="fileMenu" class="hidden">
@@ -392,11 +394,11 @@ setTimeout(function () {
   <button id="menuSplit">Open in split pane</button>
 </div>
 <div id="quickPanel" class="hidden">
-  <input id="quickInput" type="text" placeholder="Open file by name… (Enter opens, Esc closes)">
+  <input id="quickInput" aria-label="Open file by name" type="text" placeholder="Open file by name… (Enter opens, Esc closes)">
   <div id="quickList"></div>
 </div>
 <div id="keysPanel" class="hidden">
-  <div class="panel-head"><h3>⌨ Keyboard shortcuts</h3><button id="keysClose">✕</button></div>
+  <div class="panel-head"><h3>⌨ Keyboard shortcuts</h3><button id="keysClose" aria-label="Close keyboard shortcuts">✕</button></div>
   <table id="keysTable">
     <tr><td>Ctrl/⌘ K</td><td>Quick open file</td></tr>
     <tr><td>Ctrl/⌘ Shift P</td><td>Command palette</td></tr>
@@ -447,8 +449,8 @@ setTimeout(function () {
 <div id="wsMenu" class="hidden"></div>
 <div id="findPanel" class="hidden">
   <h3 id="findTitle">Find in project</h3>
-  <input id="findQuery" placeholder="Search for…">
-  <input id="findReplacement" placeholder="Replace with… (for Replace all)">
+  <input id="findQuery" aria-label="Search for" placeholder="Search for…">
+  <input id="findReplacement" aria-label="Replace with" placeholder="Replace with… (for Replace all)">
   <div class="find-btns">
     <button id="findGo">Find</button>
     <button id="findSemantic" title="Meaning search: plain-English over functions, ranked by concept">🧠 Meaning</button>
@@ -576,7 +578,7 @@ setTimeout(function () {
 </div>
 
 <div id="pluginPanel" class="hidden">
-  <div class="panel-head"><h3 id="pluginPanelTitle">Plugin</h3><button id="pluginPanelClose">✕</button></div>
+  <div class="panel-head"><h3 id="pluginPanelTitle">Plugin</h3><button id="pluginPanelClose" aria-label="Close plugin panel">✕</button></div>
   <div id="pluginFrameHost"></div>
 </div>
 
@@ -589,7 +591,7 @@ setTimeout(function () {
       <button id="dbgStep">↓ Into</button>
       <button id="dbgReturn">⤴ Out</button>
       <button id="dbgStop">⏹ Stop</button>
-      <button id="debugClose">✕</button>
+      <button id="debugClose" aria-label="Close debug panel">✕</button>
     </span>
   </div>
   <div id="debugStatus" class="dim"></div>
@@ -601,13 +603,13 @@ setTimeout(function () {
     <span id="dbTitle">🗄️ SQLite studio</span>
     <span>
       <button id="dbWriteBtn" title="Toggle write access (off = read-only, enforced by SQLite itself)">🔒 Read-only</button>
-      <button id="dbClose">✕</button>
+      <button id="dbClose" aria-label="Close SQLite studio">✕</button>
     </span>
   </div>
   <div id="dbTables"></div>
   <pre id="dbSchema" class="dim"></pre>
   <div class="dbQueryRow">
-    <textarea id="dbSql" rows="3" placeholder="SELECT * FROM table_name LIMIT 50"></textarea>
+    <textarea id="dbSql" aria-label="SQL query" rows="3" placeholder="SELECT * FROM table_name LIMIT 50"></textarea>
     <button id="dbRunBtn">▶ Run query</button>
   </div>
   <div id="dbMsg" class="dim"></div>
@@ -618,20 +620,20 @@ setTimeout(function () {
     <span>🌐 API client</span>
     <span>
       <button id="apiSaveBtn">💾 Save request</button>
-      <button id="apiClose">✕</button>
+      <button id="apiClose" aria-label="Close API client">✕</button>
     </span>
   </div>
   <div class="apiRow">
-    <select id="apiMethod">
+    <select id="apiMethod" aria-label="HTTP method">
       <option>GET</option><option>POST</option><option>PUT</option>
       <option>PATCH</option><option>DELETE</option><option>HEAD</option>
     </select>
-    <input id="apiUrl" type="text" placeholder="http://127.0.0.1:8000/api/hello">
+    <input id="apiUrl" aria-label="Request URL" type="text" placeholder="http://127.0.0.1:8000/api/hello">
     <button id="apiSend">Send</button>
   </div>
   <div class="apiCols">
-    <textarea id="apiHeaders" rows="4" placeholder="Headers, one per line:&#10;Content-Type: application/json"></textarea>
-    <textarea id="apiBody" rows="4" placeholder="Request body (for POST / PUT / PATCH)"></textarea>
+    <textarea id="apiHeaders" aria-label="Request headers" rows="4" placeholder="Headers, one per line:&#10;Content-Type: application/json"></textarea>
+    <textarea id="apiBody" aria-label="Request body" rows="4" placeholder="Request body (for POST / PUT / PATCH)"></textarea>
   </div>
   <div id="apiSaved" class="apiList"></div>
   <div id="apiStatus" class="dim"></div>
@@ -644,15 +646,15 @@ setTimeout(function () {
     <span>🔬 Reverse engineering</span>
     <span>
       <button id="reaRefresh">↻ Status</button>
-      <button id="reaClose">✕</button>
+      <button id="reaClose" aria-label="Close reverse engineering panel">✕</button>
     </span>
   </div>
   <div id="reaStatus" class="dim" style="padding:4px 10px">checking…</div>
   <div class="apiRow">
-    <input id="reaPath" type="text" placeholder="Workspace path to analyze (defaults to the open file)">
+    <input id="reaPath" aria-label="Workspace path to analyze" type="text" placeholder="Workspace path to analyze (defaults to the open file)">
   </div>
   <div class="apiRow">
-    <select id="reaTool">
+    <select id="reaTool" aria-label="Analysis tool">
       <option value="ghostre">GhostRE inspect (built in, works everywhere)</option>
       <option value="inspect-artifact">REA: Inspect artifact</option>
       <option value="inspect-byte-entropy">REA: Byte entropy</option>
@@ -682,7 +684,7 @@ setTimeout(function () {
     <span>🖼️ Assets</span>
     <span>
       <button id="assetSortBtn">Largest first</button>
-      <button id="assetClose">✕</button>
+      <button id="assetClose" aria-label="Close assets panel">✕</button>
     </span>
   </div>
   <div id="assetGrid"></div>
@@ -710,42 +712,42 @@ setTimeout(function () {
     <span>
       <button id="scratchToChat">Send to chat</button>
       <button id="scratchSave">Save as file</button>
-      <button id="scratchClose">✕</button>
+      <button id="scratchClose" aria-label="Close scratchpad">✕</button>
     </span>
   </div>
-  <textarea id="scratchText" rows="8" placeholder="Scratch notes - saved automatically on this device"></textarea>
+  <textarea id="scratchText" aria-label="Scratch notes" rows="8" placeholder="Scratch notes - saved automatically on this device"></textarea>
 </div>
 <div id="macroPanel" class="hidden">
   <div class="run-head">
     <span>⏵ Macros</span>
     <span>
       <button id="macroRecordBtn">⏺ Record</button>
-      <button id="macroClose">✕</button>
+      <button id="macroClose" aria-label="Close macros">✕</button>
     </span>
   </div>
   <div class="apiRow">
-    <select id="macroSelect" style="flex:1"></select>
+    <select id="macroSelect" aria-label="Saved macro" style="flex:1"></select>
     <button id="macroDelete">Delete macro</button>
   </div>
   <div id="macroSteps"></div>
   <div class="apiRow">
-    <select id="macroStepKind">
+    <select id="macroStepKind" aria-label="Macro step kind">
       <option value="replace">Find &amp; replace</option>
       <option value="trim">Trim trailing whitespace</option>
       <option value="detab">Leading tabs → spaces</option>
       <option value="newline">Ensure final newline</option>
     </select>
-    <input id="macroFind" placeholder="Find">
-    <input id="macroReplace" placeholder="Replace">
+    <input id="macroFind" aria-label="Macro find" placeholder="Find">
+    <input id="macroReplace" aria-label="Macro replace" placeholder="Replace">
     <label><input type="checkbox" id="macroRegex"> regex</label>
     <button id="macroAddStep">+ Step</button>
   </div>
   <div class="apiRow">
-    <select id="macroScope">
+    <select id="macroScope" aria-label="Macro scope">
       <option value="file">Current file</option>
       <option value="folder">Folder (prefix)</option>
     </select>
-    <input id="macroPrefix" placeholder="folder prefix, e.g. src/">
+    <input id="macroPrefix" aria-label="Macro folder prefix" placeholder="folder prefix, e.g. src/">
     <button id="macroRun">▶ Run macro</button>
   </div>
   <pre id="macroLog"></pre>
@@ -755,7 +757,7 @@ setTimeout(function () {
     <span>🧠 Error memory</span>
     <span>
       <button id="emClear">Forget all</button>
-      <button id="emClose">✕</button>
+      <button id="emClose" aria-label="Close error memory">✕</button>
     </span>
   </div>
   <div id="emList"></div>
@@ -763,10 +765,10 @@ setTimeout(function () {
 <div id="rdPanel" class="hidden">
   <div class="run-head">
     <span>📚 Reference docs (offline)</span>
-    <button id="rdClose">✕</button>
+    <button id="rdClose" aria-label="Close reference docs">✕</button>
   </div>
   <div class="apiRow">
-    <input id="rdQuery" placeholder="Search: os.path.join, array map, json parse…" style="flex:1">
+    <input id="rdQuery" aria-label="Search reference docs" placeholder="Search: os.path.join, array map, json parse…" style="flex:1">
     <button id="rdSearchBtn">Search</button>
   </div>
   <div id="rdResults"></div>
@@ -784,7 +786,7 @@ setTimeout(function () {
     <span id="ctxTitle">🧪 Context lab</span>
     <span>
       <button id="ctxRefresh">↻ Rescan</button>
-      <button id="ctxClose">✕</button>
+      <button id="ctxClose" aria-label="Close context lab">✕</button>
     </span>
   </div>
   <div id="ctxSummary" class="dbInfo"></div>
@@ -838,21 +840,21 @@ setTimeout(function () {
     <span id="reviewTitle">🔍 Pre-commit review</span>
     <span>
       <button id="reviewAiBtn">🤖 Ask Ghost</button>
-      <button id="reviewClose">✕</button>
+      <button id="reviewClose" aria-label="Close pre-commit review">✕</button>
     </span>
   </div>
   <div id="reviewOut"></div>
   <pre id="reviewAiOut"></pre>
 </div>
 <div id="todoPanel" class="hidden">
-  <div class="panel-head"><h3 id="todoTitle">TODO / FIXME</h3><button id="todoClose">✕</button></div>
+  <div class="panel-head"><h3 id="todoTitle">TODO / FIXME</h3><button id="todoClose" aria-label="Close panel">✕</button></div>
   <div id="todoResults"></div>
 </div>
 
 <div id="tasksPanel" class="hidden">
   <div class="panel-head"><h3>🗂 Tasks</h3><button id="tasksClose" aria-label="Close tasks">✕</button></div>
   <p class="dim">Portable records of agent work in this workspace, in the shared ghostide.task format: the same record reads on the desktop and the phone. Export one to a file, import one from the other platform.</p>
-  <div><button id="taskImportBtn">⬆ Import a task record…</button><input id="taskImportFile" type="file" accept=".json,application/json" class="hidden"></div>
+  <div><button id="taskImportBtn">⬆ Import a task record…</button><input id="taskImportFile" aria-label="Import a task record file" type="file" accept=".json,application/json" class="hidden"></div>
   <div id="tasksMsg" class="dim"></div>
   <div id="tasksList"></div>
   <div id="taskDetail" class="hidden"></div>
@@ -866,15 +868,15 @@ setTimeout(function () {
 </div>
 
 <div id="snipPanel" class="hidden">
-  <div class="panel-head"><h3>Snippets</h3><button id="snipClose">✕</button></div>
+  <div class="panel-head"><h3>Snippets</h3><button id="snipClose" aria-label="Close snippets">✕</button></div>
   <div id="snipList"></div>
-  <input id="snipName" type="text" placeholder="name for a new snippet">
+  <input id="snipName" aria-label="Name for a new snippet" type="text" placeholder="name for a new snippet">
   <button id="snipAdd">＋ Add from selection (or whole file)</button>
   <p class="dim">Tap a snippet to insert it at the cursor. Snippets live in this browser/app only.</p>
 </div>
 
 <div id="previewPanel" class="hidden">
-  <div class="panel-head"><h3 id="previewTitle">Preview</h3><button id="previewClose">✕</button></div>
+  <div class="panel-head"><h3 id="previewTitle">Preview</h3><button id="previewClose" aria-label="Close preview">✕</button></div>
   <div id="previewBody"></div>
 </div>
 
@@ -882,7 +884,7 @@ setTimeout(function () {
   <div class="run-head"><span id="diffTitle">Diff</span>
     <span><button id="diffApply" class="hidden">✓ Apply refactor</button>
     <button id="diffDiscard" class="hidden">Discard</button>
-    <button id="diffClose">✕</button></span></div>
+    <button id="diffClose" aria-label="Close diff">✕</button></span></div>
   <pre id="diffOut"></pre>
   <div id="diffHunks"></div>
 </div>
@@ -890,7 +892,7 @@ setTimeout(function () {
 <div id="conflictPanel" class="hidden">
   <div class="run-head"><span id="conflictTitle">Resolve conflict</span>
     <span><button id="conflictSave">Save resolved + stage</button>
-    <button id="conflictClose">✕</button></span></div>
+    <button id="conflictClose" aria-label="Close conflict resolver">✕</button></span></div>
   <div id="conflictPanes">
     <div><div class="dim">Base (common ancestor)</div><pre id="conflictBase"></pre></div>
     <div><div class="dim">Ours (current branch)</div><pre id="conflictOurs"></pre></div>
@@ -899,13 +901,13 @@ setTimeout(function () {
   <div id="conflictBlocks"></div>
   <div id="conflictCards"></div>
   <div class="dim" id="conflictResultLabel">Result: use the buttons above per conflict, or edit the text by hand.</div>
-  <textarea id="conflictResult" rows="12" spellcheck="false"></textarea>
+  <textarea id="conflictResult" aria-label="Resolved file contents" rows="12" spellcheck="false"></textarea>
   <div id="conflictCount" class="dim"></div>
   <div id="conflictMsg" class="dim"></div>
 </div>
 <div id="settingsPanel" class="hidden">
   <h3>Settings</h3>
-  <input type="search" id="setSearch" placeholder="Filter settings...">
+  <input type="search" id="setSearch" aria-label="Filter settings" placeholder="Filter settings...">
   <h4>CHAT</h4>
   <label>Chat creativity (temperature)
     <input type="range" id="setTemp" min="0" max="1" step="0.1">
@@ -1081,7 +1083,7 @@ setTimeout(function () {
   <h4>SETTINGS TOOLS</h4>
   <div class="optRow"><button id="setExportBtn">Export settings</button><button id="setImportBtn">Import settings</button><button id="setResetBtn">Reset all settings</button></div>
   <div id="appInfo" class="dim"></div>
-  <input type="file" id="setImportFile" accept="application/json" class="hidden">
+  <input type="file" id="setImportFile" aria-label="Import settings file" accept="application/json" class="hidden">
     <button id="setExportData" type="button">Export all data (backup)</button>
     <button id="setImportData" type="button">Import backup</button>
     <button id="clearChatsBtn" type="button">Clear all chats in this project</button>

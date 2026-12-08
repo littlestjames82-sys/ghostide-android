@@ -11,7 +11,13 @@
   --raise-hi: #343845; --inset: #101218;
   --line: #2c2f3b; --line-soft: #20222c;
   --ink-soft: #ccd2e0; --ink-dim: #a3a8ba;
-  --ink-faint: #71768a;
+  /* v3.40.0 a11y: #71768a measured 4.28 / 4.08 / 3.89
+     against bg / panel / panel-2 - under WCAG AA's
+     4.5:1 for the small text this token carries
+     (hints, line numbers, ghost text). #868ba3
+     measures 5.72 / 5.46 / 5.20 / 4.83 (bg / panel /
+     panel-2 / float). Same hue family, one step up. */
+  --ink-faint: #868ba3;
   --accent-soft: color-mix(in srgb, var(--ghost-accent) 16%, transparent);
 }
 html, body { height: 100%; margin: 0; }
@@ -1051,8 +1057,29 @@ button.primary {
   box-shadow: 0 2px 12px color-mix(in srgb, var(--ghost-accent) 35%, transparent);
 }
 :focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--ghost-accent) 60%, transparent);
-  outline-offset: 1px;
+  /* v3.40.0 a11y: the old indicator was the accent at
+     60% over transparent - over the app's dark surfaces
+     it blended toward the background and could fall
+     under the 3:1 non-text contrast WCAG asks of a
+     focus indicator. The solid accent-hi measures
+     3.6:1 or better against bg for every accent
+     choice (the hi values themselves were rebalanced
+     in v3.40.0 so white button text on them also
+     passes AA). */
+  outline: 2px solid var(--ghost-accent-hi);
+  outline-offset: 2px;
+}
+/* v3.40.0 a11y: placeholder text is real text for a
+   screen magnifier / low-vision user; the UA default
+   (~#757575, 4.18:1 on the input ground) failed AA.
+   #8b90a5 measures 6.09 on --bg and 5.91 on --inset. */
+::placeholder { color: #8b90a5; opacity: 1; }
+/* Visually hidden but screen-reader present: the
+   live regions the @@A11Y@@ announcer speaks through. */
+.vh {
+  position: absolute; width: 1px; height: 1px;
+  margin: -1px; padding: 0; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
 input:focus, select:focus, textarea:focus {
   border-color: var(--ghost-accent-hi);
@@ -1307,6 +1334,33 @@ input:focus, select:focus, textarea:focus {
     min-width: 40px; display: inline-flex;
     align-items: center; justify-content: center;
   }
+}
+
+/* ---------- v3.40.0 a11y: the touch-pass remainder ----
+   The v3.40 audit re-measured every interactive
+   control at phone widths after the 3.33-3.39 builds
+   added new ones. The stragglers below rode small
+   paddings (11-12px text, 2-4px vertical padding,
+   ~20-29px tall): the per-message action buttons,
+   the API client's saved-list buttons, the SQLite
+   table chips, the quick-prompt chips, the agent
+   pill's pause/stop, the chat fold buttons, the tour
+   and keyboard chips, and the file-row menu button's
+   height. Same rule as the M3 pass: hit area only,
+   phone widths only, desktop density untouched. */
+@media (max-width: 900px) {
+  .msgCopy, .apiList button, #dbTables button,
+  #chatChips .chip, #agentPill button,
+  #chatOptsBtn, #clearChatBtn, #jumpLatest,
+  .msg pre button, .fileMenuBtn {
+    min-height: 40px;
+  }
+  #agentPill button, .fileMenuBtn { min-width: 40px; }
+  #tourChip, #kbChip {
+    min-height: 40px; display: inline-flex;
+    align-items: center;
+  }
+  #kbChip.hidden, #tourChip.hidden { display: none; }
 }
 
 /* ---------- Mobile Cycle 2 (M4): conflict cards ----
