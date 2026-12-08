@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.57.0",
+   "date": "Dec 8, 2026",
+   "goal": "Visual merge-conflict editor",
+   "summary": "Wave 4 opener. Audit found the D9 three-pane conflict editor already existed (panes from /api/git/conflict's index stages via git ls-files -u + git show :N:, per-block choice rows, phone cards) but had no door from the e"
+  },
+  {
    "version": "3.56.0",
    "date": "Dec 8, 2026",
    "goal": "Coding streaks + session digest",

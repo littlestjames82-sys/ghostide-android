@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.56.0";
+    static final String VERSION = "3.57.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -3268,24 +3268,43 @@ public final class IdeServer {
                     }
                     sb.append("]");
                     String[] keys = {"base", "ours", "theirs"};
+                    /* v3.57 parity: fetch the stage texts
+                       first and check for a binary
+                       conflict (a NUL in a stage or the
+                       working file) - binary comes back
+                       flagged with no texts, exactly as
+                       the desktop server answers. */
+                    String[] texts = new String[3];
                     for (int n = 1; n <= 3; n++) {
-                        sb.append(",\"").append(keys[n - 1])
-                          .append("\":");
                         if (stages.contains(n)) {
                             ProcResult sh = gitRun(gitArgs(
                                 "show", ":" + n + ":" + rel));
-                            sb.append(sh.code == 0
-                                ? Json.quote(sh.stdout)
-                                : "null");
-                        } else {
-                            sb.append("null");
+                            texts[n - 1] = sh.code == 0
+                                ? sh.stdout : null;
                         }
                     }
+                    String working = wf.isFile()
+                        ? readFile(wf) : null;
+                    boolean binary = false;
+                    for (String t : texts)
+                        if (t != null && t.indexOf('\0') >= 0)
+                            binary = true;
+                    if (working != null
+                        && working.indexOf('\0') >= 0)
+                        binary = true;
+                    if (binary)
+                        sb.append(",\"binary\":true");
+                    for (int n = 1; n <= 3; n++) {
+                        sb.append(",\"").append(keys[n - 1])
+                          .append("\":");
+                        sb.append(!binary
+                                && texts[n - 1] != null
+                            ? Json.quote(texts[n - 1])
+                            : "null");
+                    }
                     sb.append(",\"working\":");
-                    if (wf.isFile())
-                        sb.append(Json.quote(readFile(wf)));
-                    else
-                        sb.append("null");
+                    sb.append(!binary && working != null
+                        ? Json.quote(working) : "null");
                     sb.append("}");
                     sendJson(out, sb.toString());
                     return;

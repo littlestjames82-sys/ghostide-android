@@ -234,6 +234,11 @@ setTimeout(function () {
       <button id="draftRestore">Restore draft</button>
       <button id="draftDiscard">Discard</button>
     </div>
+    <div id="conflictBanner" class="hidden">
+      <span id="conflictBannerText"></span>
+      <button id="conflictBannerGo">Resolve visually</button>
+      <button id="conflictBannerDismiss" aria-label="Dismiss conflict notice">✕</button>
+    </div>
     <div id="statusBar">
       <span id="cursorPos">Ln 1, Col 1</span>
       <span id="fileType"></span>
@@ -1046,8 +1051,11 @@ setTimeout(function () {
 
 <div id="conflictPanel" class="hidden">
   <div class="run-head"><span id="conflictTitle">Resolve conflict</span>
-    <span><button id="conflictSave">Save resolved + stage</button>
+    <span><button id="conflictSave">Mark resolved</button>
+    <button id="conflictStage" class="hidden">Stage resolved file</button>
     <button id="conflictClose" aria-label="Close conflict resolver">✕</button></span></div>
+  <div id="conflictSource" class="dim"></div>
+  <pre id="conflictBinary" class="hidden"></pre>
   <div id="conflictPanes">
     <div><div class="dim">Base (common ancestor)</div><pre id="conflictBase"></pre></div>
     <div><div class="dim">Ours (current branch)</div><pre id="conflictOurs"></pre></div>

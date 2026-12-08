@@ -234,6 +234,20 @@ main { flex: 1; display: flex; min-height: 0; }
 }
 #draftBar.hidden { display: none; }
 #draftBar button { padding: 4px 10px; font-size: 12px; }
+/* v3.57: the open-file conflict banner - the draft
+   bar's shape in the merge warning colours. */
+#conflictBanner {
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  background: #3a2430; color: #f0b8c8; padding: 7px 12px; font-size: 13px;
+}
+#conflictBanner.hidden { display: none; }
+#conflictBanner button { padding: 4px 10px; font-size: 12px; }
+#conflictSource { padding: 6px 12px 0; }
+#conflictBinary {
+  margin: 8px 12px; white-space: pre-wrap; font-size: 12.5px;
+}
+#conflictBinary.hidden { display: none; }
+#conflictSave:disabled { opacity: 0.45; }
 #acceptChip { padding: 3px 10px; font-size: 12px; }
 /* v3.28 Large File Mode indicator in the status bar:
    a plain text chip in the bar's own dim style. */

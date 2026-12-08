@@ -8775,6 +8775,10 @@ function activateTab(path) {
   if (megaView) closeMegaViewer();
   currentFile = path;
   view.setState(tabStates.get(path));
+  maybeConflictBanner(
+    path,
+    tabStates.get(path).doc.toString()
+  );
   if (lazyPackNameFor(path)) {
     ensureLazyLang(path).then(() => {
       if (currentFile === path && lazyLangState.cache[lazyPackNameFor(path)]) {
@@ -13164,7 +13168,217 @@ async function applyHunks(path, d, indices, action) {
   refreshGit();
   loadFiles();
 }
+function mvIsOpen(ln) {
+  return /^<{7}( |$)/.test(ln);
+}
+function mvIsBase(ln) {
+  return /^\|{7}( |$)/.test(ln);
+}
+function mvIsSep(ln) {
+  return /^={7}\s*$/.test(ln);
+}
+function mvIsClose(ln) {
+  return /^>{7}( |$)/.test(ln);
+}
+function mvLabel(ln) {
+  return ln.slice(7).trim();
+}
+function mvParse(text) {
+  const lines = String(text == null ? "" : text).split("\n");
+  const segs = [];
+  const problems = [];
+  let buf = [];
+  const flush = () => {
+    if (buf.length) {
+      segs.push({ kind: "text", text: buf.join("\n") });
+      buf = [];
+    }
+  };
+  let i = 0;
+  while (i < lines.length) {
+    const ln = lines[i];
+    if (mvIsOpen(ln)) {
+      const startLine = i + 1;
+      const raw = [ln];
+      const ours = [], base = [], theirs = [];
+      let oursLabel = mvLabel(ln), baseLabel = "";
+      let theirsLabel = "";
+      let side = 0;
+      let sawSep = false, sawBase = false, closed = false;
+      i++;
+      while (i < lines.length) {
+        const l2 = lines[i];
+        raw.push(l2);
+        i++;
+        if (mvIsClose(l2)) {
+          theirsLabel = mvLabel(l2);
+          closed = true;
+          break;
+        }
+        if (mvIsOpen(l2)) {
+          problems.push({
+            line: i,
+            kind: "nested-open",
+            message: "another <<<<<<< opens inside the conflict block that started at line " + startLine
+          });
+        }
+        if (mvIsBase(l2) && side === 0) {
+          side = 1;
+          sawBase = true;
+          baseLabel = mvLabel(l2);
+          continue;
+        }
+        if (mvIsSep(l2) && side < 2) {
+          side = 2;
+          sawSep = true;
+          continue;
+        }
+        if (mvIsBase(l2) && side > 0) {
+          problems.push({
+            line: i,
+            kind: "late-base",
+            message: "||||||| appears after the ======= separator in the block from line " + startLine
+          });
+        }
+        if (side === 0) ours.push(l2);
+        else if (side === 1) base.push(l2);
+        else theirs.push(l2);
+      }
+      if (!closed) {
+        problems.push({
+          line: startLine,
+          kind: "unterminated",
+          message: "conflict block starting at line " + startLine + " has no >>>>>>> close; it is kept as literal text"
+        });
+        buf.push.apply(buf, raw);
+        break;
+      }
+      if (!sawSep) {
+        problems.push({
+          line: startLine,
+          kind: "no-separator",
+          message: "conflict block at line " + startLine + " has no ======= separator; its theirs side is empty"
+        });
+      }
+      flush();
+      segs.push({
+        kind: "conflict",
+        ours: ours.join("\n"),
+        base: sawBase ? base.join("\n") : null,
+        theirs: theirs.join("\n"),
+        oursLabel,
+        baseLabel,
+        theirsLabel,
+        raw: raw.join("\n")
+      });
+      continue;
+    }
+    if (mvIsSep(ln)) {
+      problems.push({
+        line: i + 1,
+        kind: "stray-sep",
+        message: "======= at line " + (i + 1) + " is outside any conflict block"
+      });
+    } else if (mvIsClose(ln)) {
+      problems.push({
+        line: i + 1,
+        kind: "stray-close",
+        message: ">>>>>>> at line " + (i + 1) + " is outside any conflict block"
+      });
+    } else if (mvIsBase(ln)) {
+      problems.push({
+        line: i + 1,
+        kind: "stray-base",
+        message: "||||||| at line " + (i + 1) + " is outside any conflict block"
+      });
+    }
+    buf.push(ln);
+    i++;
+  }
+  flush();
+  return { segments: segs, problems };
+}
+function mvScan(text) {
+  const out = [];
+  const lines = String(text == null ? "" : text).split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    if (mvIsOpen(ln)) out.push({ line: i + 1, kind: "open" });
+    else if (mvIsBase(ln)) out.push({ line: i + 1, kind: "base" });
+    else if (mvIsSep(ln)) out.push({ line: i + 1, kind: "sep" });
+    else if (mvIsClose(ln)) out.push({ line: i + 1, kind: "close" });
+  }
+  return out;
+}
+function mvChoiceText(seg, choice) {
+  if (!seg || seg.kind !== "conflict") return null;
+  if (choice === "ours") return seg.ours;
+  if (choice === "theirs") return seg.theirs;
+  if (choice === "ours-theirs")
+    return [seg.ours, seg.theirs].filter((s) => s !== "").join("\n");
+  if (choice === "theirs-ours")
+    return [seg.theirs, seg.ours].filter((s) => s !== "").join("\n");
+  if (choice && typeof choice === "object" && typeof choice.manual === "string")
+    return choice.manual;
+  return seg.raw;
+}
+function mvResolve(segments, choices) {
+  let ord = -1;
+  return segments.map((s) => {
+    if (s.kind === "text") return s.text;
+    ord++;
+    const c = choices ? choices[ord] : void 0;
+    return mvChoiceText(s, c);
+  }).join("\n");
+}
+function mvProgress(segments, choices) {
+  let total = 0, resolved = 0, ord = -1;
+  for (const s of segments) {
+    if (s.kind !== "conflict") continue;
+    total++;
+    ord++;
+    const c = choices ? choices[ord] : void 0;
+    if (c !== void 0 && c !== null) resolved++;
+  }
+  return {
+    total,
+    resolved,
+    remaining: total - resolved
+  };
+}
+function mvSideText(segments, side) {
+  return segments.map((s) => {
+    if (s.kind === "text") return s.text;
+    if (side === "base")
+      return s.base == null ? "" : s.base;
+    return s[side];
+  }).join("\n");
+}
+function mvGate(text) {
+  const parsed = mvParse(text);
+  const blocks = parsed.segments.filter((s) => s.kind === "conflict").length;
+  const markers = mvScan(text);
+  return {
+    ok: blocks === 0 && markers.length === 0,
+    blocks,
+    markers,
+    problems: parsed.problems
+  };
+}
+window.__ghostMergeViz = {
+  parse: mvParse,
+  scan: mvScan,
+  resolve: mvResolve,
+  choiceText: mvChoiceText,
+  progress: mvProgress,
+  sideText: mvSideText,
+  gate: mvGate
+};
 var conflictPath = null;
+var conflictSource = "stages";
+var conflictBinary = false;
+var conflictSaved = false;
+var conflictInRepo = false;
 function splitConflictBlocks(text) {
   const lines = text.split("\n");
   const segs = [];
@@ -13283,11 +13497,25 @@ function updateConflictCount() {
   const ta = $("conflictResult");
   const el = $("conflictCount");
   if (!ta || !el) return;
-  const n = countConflictBlocks(ta.value);
-  el.textContent = "Conflicts remaining: " + n;
+  if (conflictBinary) return;
+  const gate = mvGate(ta.value);
+  const remaining = gate.blocks;
+  const resolved = Math.max(
+    0,
+    conflictTotal - remaining
+  );
+  el.textContent = conflictTotal ? resolved + " of " + conflictTotal + " resolved" + (remaining ? " - " + remaining + " remaining" : "") : remaining ? remaining + " conflict block" + (remaining === 1 ? "" : "s") + " in the result" : "No conflict blocks in the result";
+  const save = $("conflictSave");
+  if (save) save.disabled = !gate.ok;
   const msg = $("conflictMsg");
-  if (msg) {
-    msg.textContent = n ? "Saving is blocked while conflict markers remain, unless you override on the save prompt (a hand-resolved file can legitimately contain marker-like text)." : "";
+  if (msg && !conflictBinary) {
+    if (gate.ok) {
+      msg.textContent = conflictSaved ? 'Saved. Staging is a separate step - use "Stage resolved file" when you are ready.' : "";
+    } else if (gate.markers.length && !remaining) {
+      msg.textContent = "Marker lines remain in the result (first at line " + gate.markers[0].line + "); Mark resolved stays disabled until none are left.";
+    } else {
+      msg.textContent = "Mark resolved stays disabled while conflict blocks or marker lines remain in the result.";
+    }
   }
 }
 var conflictTotal = 0;
@@ -13309,7 +13537,7 @@ function renderConflictCards() {
     box.appendChild(head);
     const done = document.createElement("div");
     done.className = "dim";
-    done.textContent = "Save the result to stage it. Nothing is committed until you commit it.";
+    done.textContent = "Mark resolved saves the result; staging it is a separate tap. Nothing is committed until you commit it.";
     box.appendChild(done);
     conflictCardSeg = -1;
     return;
@@ -13398,6 +13626,49 @@ function renderConflictCards() {
   card.appendChild(nav);
   box.appendChild(card);
 }
+function showConflictPanel(path, o) {
+  conflictPath = path;
+  conflictSource = o.source;
+  conflictBinary = !!o.binary;
+  conflictSaved = false;
+  conflictInRepo = !!o.inRepo;
+  conflictTotal = o.binary ? 0 : countConflictBlocks(o.working || "");
+  conflictCardSeg = -1;
+  $("conflictTitle").textContent = "Resolve conflict: " + path;
+  $("conflictBase").textContent = o.base == null ? "(no base version in this conflict)" : o.base;
+  $("conflictOurs").textContent = o.ours == null ? "(no version on the current branch)" : o.ours;
+  $("conflictTheirs").textContent = o.theirs == null ? "(no incoming version)" : o.theirs;
+  $("conflictResult").value = o.working || "";
+  const src = $("conflictSource");
+  const bin = $("conflictBinary");
+  bin.classList.add("hidden");
+  $("conflictPanes").classList.remove("hidden");
+  $("conflictResult").classList.remove("hidden");
+  $("conflictResultLabel").classList.remove("hidden");
+  $("conflictStage").classList.add("hidden");
+  if (o.binary) {
+    src.textContent = "Source: git stages - this conflict is binary, so there is no text to resolve block by block.";
+    bin.textContent = "Binary conflict. To keep one whole side, run in a terminal:\n  git checkout --ours -- " + path + "\nor:\n  git checkout --theirs -- " + path + "\nthen stage it:\n  git add -- " + path + "\nThe resolver does not run checkout for you.";
+    bin.classList.remove("hidden");
+    $("conflictPanes").classList.add("hidden");
+    $("conflictResult").classList.add("hidden");
+    $("conflictResultLabel").classList.add("hidden");
+    $("conflictSave").disabled = true;
+    $("conflictCount").textContent = "";
+    $("conflictMsg").textContent = "";
+    $("conflictBlocks").textContent = "";
+    $("conflictCards").textContent = "";
+  } else if (o.source === "stages") {
+    src.textContent = "Source: git stages (base / ours / theirs read from the index); the blocks below are parsed from the working file's markers." + (conflictTotal ? "" : " The working file has no marker blocks - this is a conflict of file state (for example deleted on one side), not of text; the panes show the stage versions as recorded.");
+    if (o.problems && o.problems.length)
+      src.textContent += " Marker problems: " + o.problems.map((p) => p.message).join(" ");
+  } else {
+    src.textContent = "Source: conflict markers in the file itself - no git stages exist for this file, so the panes are reconstructed from the markers." + (o.problems && o.problems.length ? " Marker problems: " + o.problems.map((p) => p.message).join(" ") : "");
+  }
+  $("conflictPanel").classList.remove("hidden");
+  if (!o.binary) renderConflictBlocks();
+  else updateConflictCount();
+}
 async function openConflict(path) {
   let d = null;
   try {
@@ -13407,46 +13678,130 @@ async function openConflict(path) {
     d = null;
   }
   if (!d || d.error) {
-    alert(d && d.error || "Could not load the conflict.");
+    openConflictFromMarkers(path);
     return;
   }
-  conflictPath = path;
-  conflictTotal = countConflictBlocks(d.working || "");
-  conflictCardSeg = -1;
-  $("conflictTitle").textContent = "Resolve conflict: " + path;
-  $("conflictBase").textContent = d.base == null ? "(no base version in this conflict)" : d.base;
-  $("conflictOurs").textContent = d.ours == null ? "(no version on the current branch)" : d.ours;
-  $("conflictTheirs").textContent = d.theirs == null ? "(no incoming version)" : d.theirs;
-  $("conflictResult").value = d.working || "";
-  $("conflictPanel").classList.remove("hidden");
-  renderConflictBlocks();
+  if (d.binary) {
+    showConflictPanel(path, {
+      source: "stages",
+      binary: true,
+      inRepo: true
+    });
+    return;
+  }
+  const parsed = mvParse(d.working || "");
+  showConflictPanel(path, {
+    source: "stages",
+    inRepo: true,
+    base: d.base,
+    ours: d.ours,
+    theirs: d.theirs,
+    working: d.working,
+    problems: parsed.problems
+  });
 }
+async function openConflictFromMarkers(path) {
+  let text = null;
+  if (path === currentFile && view)
+    text = view.state.doc.toString();
+  if (text == null) {
+    try {
+      const r = await fetch("/api/file?path=" + encodeURIComponent(path));
+      const d = await r.json();
+      if (!d.error) text = d.content;
+    } catch (e) {
+      text = null;
+    }
+  }
+  if (text == null) {
+    alert("Could not load the conflict.");
+    return;
+  }
+  const parsed = mvParse(text);
+  let inRepo = false;
+  try {
+    const sr = await fetch("/api/git/status");
+    const sd = await sr.json();
+    inRepo = !!sd && !sd.error && (sd.conflicts || []).indexOf(path) >= 0;
+  } catch (e) {
+    inRepo = false;
+  }
+  showConflictPanel(path, {
+    source: "markers",
+    inRepo,
+    base: mvSideText(parsed.segments, "base"),
+    ours: mvSideText(parsed.segments, "ours"),
+    theirs: mvSideText(parsed.segments, "theirs"),
+    working: text,
+    problems: parsed.problems
+  });
+}
+var conflictBannerFor = "";
+function maybeConflictBanner(path, text) {
+  const bar = $("conflictBanner");
+  if (!bar) return;
+  const n = text ? mvGate(text).blocks : 0;
+  const key = path + "@" + n;
+  if (!n || conflictBannerFor === key) {
+    if (!n) {
+      bar.classList.add("hidden");
+    }
+    return;
+  }
+  conflictBannerFor = key;
+  $("conflictBannerText").textContent = "This file has " + n + " merge conflict block" + (n === 1 ? "" : "s") + ".";
+  bar.classList.remove("hidden");
+}
+$("conflictBannerGo").onclick = () => {
+  $("conflictBanner").classList.add("hidden");
+  if (currentFile) openConflict(currentFile);
+};
+$("conflictBannerDismiss").onclick = () => $("conflictBanner").classList.add("hidden");
 $("conflictClose").onclick = () => $("conflictPanel").classList.add("hidden");
 $("conflictResult").addEventListener("input", () => {
   renderConflictBlocks();
 });
 $("conflictSave").onclick = async () => {
-  if (!conflictPath) return;
+  if (!conflictPath || conflictBinary) return;
   const text = $("conflictResult").value;
-  const n = countConflictBlocks(text);
-  if (n > 0) {
-    if (!confirm(n + " conflict block" + (n === 1 ? " is" : "s are") + " still in the result. Save anyway? Only do this if the file is meant to contain marker-like text.")) {
-      $("conflictMsg").textContent = "Not saved: " + n + " conflict block" + (n === 1 ? "" : "s") + " remain. Resolve them above or edit the result by hand.";
-      return;
-    }
+  const gate = mvGate(text);
+  if (!gate.ok) {
+    $("conflictMsg").textContent = "Not saved: " + gate.blocks + " conflict block(s) and " + gate.markers.length + " marker line(s) remain in the result.";
+    return;
   }
   const d = await postJson(
-    "/api/git/conflict/resolve",
+    "/api/file",
     { path: conflictPath, content: text }
   );
   if (d.error) {
     alert(d.error);
     return;
   }
-  $("conflictPanel").classList.add("hidden");
+  conflictSaved = true;
   if (conflictPath === currentFile)
     reloadCurrentFromDisk();
-  conflictPath = null;
+  refreshGit();
+  loadFiles();
+  if (conflictInRepo) {
+    $("conflictStage").classList.remove("hidden");
+    $("conflictMsg").textContent = "Saved " + conflictPath + ". It is not staged yet - staging is the separate step.";
+  } else {
+    $("conflictMsg").textContent = "Saved " + conflictPath + ".";
+  }
+  updateConflictCount();
+};
+$("conflictStage").onclick = async () => {
+  if (!conflictPath || !conflictSaved) return;
+  const d = await postJson(
+    "/api/git/stage",
+    { path: conflictPath }
+  );
+  if (d.error) {
+    alert(d.error);
+    return;
+  }
+  $("conflictStage").classList.add("hidden");
+  $("conflictMsg").textContent = "Staged " + conflictPath + ". Committing stays your step.";
   refreshGit();
   loadFiles();
 };
