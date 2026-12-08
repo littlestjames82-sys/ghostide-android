@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.31.0";
+    static final String VERSION = "3.32.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -1136,6 +1136,133 @@ public final class IdeServer {
             } catch (NumberFormatException e) {
                 sendJson(out, 400,
                     "{\"error\":\"bad offset/length\"}");
+            } catch (Exception e) {
+                sendJson(out, 400, "{\"error\":" + Json.quote(msg(e)) + "}");
+            }
+            return;
+        }
+        if (path.equals("/api/sync/hashes") && method.equals("GET")) {
+            // v3.32 conflict-safe LAN sync: per-file SHA-256
+            // + size for the sync file set - the exact mirror
+            // of the desktop server's /api/sync/hashes, so a
+            // sync client can plan before moving content.
+            try {
+                StringBuilder b = new StringBuilder("{\"files\":[");
+                int skipped = 0;
+                boolean first = true;
+                for (File f : syncFiles()) {
+                    String content;
+                    try {
+                        content = readFile(f);
+                    } catch (Exception e) {
+                        skipped++;
+                        continue;
+                    }
+                    byte[] raw = content.getBytes(
+                        StandardCharsets.UTF_8);
+                    if (!first) b.append(',');
+                    first = false;
+                    b.append("{\"path\":")
+                     .append(Json.quote(syncRel(f)))
+                     .append(",\"sha256\":")
+                     .append(Json.quote(sha256Hex(raw)))
+                     .append(",\"size\":").append(raw.length)
+                     .append('}');
+                }
+                b.append("],\"skipped\":").append(skipped)
+                 .append(",\"workspace\":")
+                 .append(Json.quote(workspace.getPath()))
+                 .append('}');
+                sendJson(out, b.toString());
+            } catch (Exception e) {
+                sendJson(out, 400, "{\"error\":" + Json.quote(msg(e)) + "}");
+            }
+            return;
+        }
+        if (path.equals("/api/sync/bundle") && method.equals("GET")) {
+            // LAN sync (Phase 3.3 mirror): the whole sync
+            // file set as JSON - the desktop server's
+            // /api/sync/bundle, now served by the phone too.
+            try {
+                StringBuilder b = new StringBuilder("{\"files\":[");
+                int skipped = 0;
+                boolean first = true;
+                for (File f : syncFiles()) {
+                    String content;
+                    try {
+                        content = readFile(f);
+                    } catch (Exception e) {
+                        skipped++;
+                        continue;
+                    }
+                    if (!first) b.append(',');
+                    first = false;
+                    b.append("{\"path\":")
+                     .append(Json.quote(syncRel(f)))
+                     .append(",\"content\":")
+                     .append(Json.quote(content))
+                     .append('}');
+                }
+                b.append("],\"skipped\":").append(skipped)
+                 .append(",\"workspace\":")
+                 .append(Json.quote(workspace.getPath()))
+                 .append('}');
+                sendJson(out, b.toString());
+            } catch (Exception e) {
+                sendJson(out, 400, "{\"error\":" + Json.quote(msg(e)) + "}");
+            }
+            return;
+        }
+        if (path.equals("/api/sync/apply") && method.equals("POST")) {
+            // LAN sync push (Phase 3.3 mirror + v3.32
+            // guard): write the pushed files here (same
+            // containment gate as every write, safe()). An
+            // optional "guard" map {path: sha256} pins the
+            // destination hash the client's plan was made
+            // against ("" = file was absent); a mismatch is
+            // NOT written and is reported in "guarded".
+            try {
+                Map<String, Object> d = Json.obj(Json.parse(
+                    new String(body, StandardCharsets.UTF_8)));
+                Map<String, Object> guard = d.get("guard")
+                    instanceof Map
+                    ? Json.obj(d.get("guard")) : null;
+                List<Object> files = d.get("files")
+                    instanceof List
+                    ? Json.arr(d.get("files")) : new ArrayList<>();
+                int n = 0;
+                StringBuilder g = new StringBuilder();
+                for (Object fo : files) {
+                    Map<String, Object> fm = Json.obj(fo);
+                    String rel = Json.str(fm, "path", "");
+                    File f = safe(rel);
+                    if (guard != null && guard.containsKey(rel)) {
+                        String want = Json.str(guard, rel, "");
+                        String cur = "";
+                        if (f.isFile()) {
+                            try {
+                                cur = sha256Hex(readFile(f)
+                                    .getBytes(
+                                        StandardCharsets.UTF_8));
+                            } catch (Exception e) {
+                                cur = "";
+                            }
+                        }
+                        if (!cur.equals(want)) {
+                            if (g.length() > 0) g.append(',');
+                            g.append(Json.quote(rel));
+                            continue;
+                        }
+                    }
+                    if (f.getParentFile() != null)
+                        f.getParentFile().mkdirs();
+                    writeFile(f, Json.str(fm, "content", ""));
+                    n++;
+                }
+                sendJson(out, "{\"ok\":true,\"applied\":" + n
+                    + ",\"guarded\":[" + g + "]"
+                    + ",\"workspace\":"
+                    + Json.quote(workspace.getPath()) + "}");
             } catch (Exception e) {
                 sendJson(out, 400, "{\"error\":" + Json.quote(msg(e)) + "}");
             }
@@ -7516,6 +7643,56 @@ public final class IdeServer {
         while ((n = in.read(buf)) >= 0) b.write(buf, 0, n);
         in.close();
         return new String(b.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    /* v3.32: the LAN sync file set - the mirror of the
+       desktop server's iter_text_files(): every file
+       under the workspace whose relative path has no
+       dot-prefixed part and whose size is at most
+       512 KiB, sorted by relative path. */
+    private List<File> syncFiles() {
+        List<File> out = new ArrayList<>();
+        collectSyncFiles(workspace, out);
+        Collections.sort(out,
+            new java.util.Comparator<File>() {
+                @Override public int compare(File a, File b) {
+                    return syncRel(a).compareTo(syncRel(b));
+                }
+            });
+        return out;
+    }
+
+    private void collectSyncFiles(File dir, List<File> out) {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            if (k.getName().startsWith(".")) continue;
+            if (k.isDirectory()) collectSyncFiles(k, out);
+            else if (k.isFile() && k.length() <= 512 * 1024)
+                out.add(k);
+        }
+    }
+
+    private String syncRel(File f) {
+        String root = workspace.getPath();
+        String p = f.getPath();
+        if (p.startsWith(root + File.separator))
+            p = p.substring(root.length() + 1);
+        return p.replace(File.separatorChar, '/');
+    }
+
+    private static String sha256Hex(byte[] raw) {
+        try {
+            java.security.MessageDigest md =
+                java.security.MessageDigest.getInstance("SHA-256");
+            byte[] d = md.digest(raw);
+            StringBuilder s = new StringBuilder();
+            for (byte b : d)
+                s.append(String.format("%02x", b & 0xff));
+            return s.toString();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private static void writeFile(File f, String content) throws IOException {

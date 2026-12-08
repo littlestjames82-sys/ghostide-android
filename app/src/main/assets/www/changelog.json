@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.32.0",
+   "date": "Dec 7, 2026",
+   "goal": "Conflict-safe LAN sync",
+   "summary": "Both trains bumped together per check_versions.py: 3.31.0 -> 3.32.0, Android versionCode 230 -> 231; the five Python health-version pins moved to 3.32.0, the cycle1 update-feed fixture moved ahead one train to 3.33.0, an"
+  },
+  {
    "version": "3.31.0",
    "date": "Dec 7, 2026",
    "goal": "Mega File Viewer: read-only chunked viewing",

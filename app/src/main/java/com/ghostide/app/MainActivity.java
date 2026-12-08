@@ -1923,13 +1923,14 @@ public class MainActivity extends Activity {
         input.setText(saved);
         new AlertDialog.Builder(this)
             .setTitle(pull ? "Pull workspace from PC" : "Push workspace to PC")
-            .setMessage(pull
-                ? "Files from the PC's current workspace will be copied "
-                  + "here, overwriting files with the same name."
-                : "This phone's workspace files will be copied to the "
-                  + "PC's current workspace, overwriting same-named files.")
+            .setMessage("Conflict-safe sync: first a plan is "
+                + "computed from file hashes on both sides. "
+                + "Files that changed on only one side copy "
+                + "over; a file that changed on BOTH sides "
+                + "since the last sync is never overwritten "
+                + "- you choose per file.")
             .setView(input)
-            .setPositiveButton(pull ? "Pull" : "Push",
+            .setPositiveButton("Plan the sync",
                 new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dlg, int which) {
@@ -1941,14 +1942,428 @@ public class MainActivity extends Activity {
                         final String base = "http://" + addr;
                         new Thread(new Runnable() {
                             @Override public void run() {
-                                if (pull) doSyncPull(base);
-                                else doSyncPush(base);
+                                planSync(pull, base);
                             }
                         }).start();
                     }
                 })
             .setNegativeButton("Cancel", null)
             .show();
+    }
+
+    /* -------- v3.32: conflict-safe sync engine --------
+       The same algorithm as the web SYNCSAFE block:
+       plan from SHA-256 hashes (local files, the PC's
+       /api/sync/hashes, and the base manifest kept in
+       SharedPreferences per peer - never a workspace
+       file, so it cannot itself be synced), per-file
+       resolutions for conflicts, guarded writes, and
+       the agreed hashes saved as the next base only
+       when nothing was held back. */
+
+    private static class SyncPlanData {
+        boolean pull;
+        String base;
+        java.util.Map<String, String> localMap =
+            new java.util.HashMap<>();
+        java.util.Map<String, String> remoteMap =
+            new java.util.HashMap<>();
+        java.util.Map<String, String> resolutions =
+            new java.util.HashMap<>();
+        List<String> copy = new ArrayList<>();
+        List<String> skip = new ArrayList<>();
+        List<String> conflict = new ArrayList<>();
+        int destOnly = 0;
+    }
+
+    private SyncPlanData pendingSync;
+
+    private static String syncSha256(byte[] raw) {
+        try {
+            java.security.MessageDigest md =
+                java.security.MessageDigest.getInstance("SHA-256");
+            byte[] d = md.digest(raw);
+            StringBuilder s = new StringBuilder();
+            for (byte b : d)
+                s.append(String.format("%02x", b & 0xff));
+            return s.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private java.util.Map<String, String> syncLocalHashes()
+            throws java.io.IOException {
+        List<File> files = new ArrayList<>();
+        collectFiles(server.workspaceDir(), files);
+        File root = server.workspaceDir();
+        java.util.Map<String, String> map =
+            new java.util.HashMap<>();
+        for (File f : files) {
+            if (!isTextFile(f)) continue;
+            String rel = root.toURI().relativize(
+                f.toURI()).getPath();
+            map.put(rel, syncSha256(readAllBytes(f)));
+        }
+        return map;
+    }
+
+    private static byte[] readAllBytes(File f)
+            throws java.io.IOException {
+        java.io.ByteArrayOutputStream b =
+            new java.io.ByteArrayOutputStream();
+        InputStream in = new FileInputStream(f);
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) >= 0) b.write(buf, 0, n);
+        in.close();
+        return b.toByteArray();
+    }
+
+    private String syncHttpGet(String url)
+            throws java.io.IOException {
+        java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+            new java.net.URL(url).openConnection();
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(60000);
+        return readAll(conn.getInputStream());
+    }
+
+    private void planSync(final boolean pull, final String base) {
+        try {
+            SyncPlanData p = new SyncPlanData();
+            p.pull = pull;
+            p.base = base;
+            org.json.JSONObject rd = new org.json.JSONObject(
+                syncHttpGet(base + "/api/sync/hashes"));
+            if (rd.has("error")) {
+                toastOnUi("Sync failed: " + rd.getString("error"));
+                return;
+            }
+            org.json.JSONArray rf = rd.getJSONArray("files");
+            for (int i = 0; i < rf.length(); i++) {
+                org.json.JSONObject fo = rf.getJSONObject(i);
+                p.remoteMap.put(fo.getString("path"),
+                    fo.optString("sha256", ""));
+            }
+            p.localMap = syncLocalHashes();
+            java.util.Map<String, String> baseMap =
+                new java.util.HashMap<>();
+            try {
+                String saved = getSharedPreferences("ghostide",
+                    MODE_PRIVATE).getString("syncBase:" + base, "");
+                if (!saved.isEmpty()) {
+                    org.json.JSONObject bo =
+                        new org.json.JSONObject(saved);
+                    java.util.Iterator<String> it = bo.keys();
+                    while (it.hasNext()) {
+                        String k = it.next();
+                        baseMap.put(k, bo.getString(k));
+                    }
+                }
+            } catch (Exception ignored) {}
+            java.util.Map<String, String> src =
+                pull ? p.remoteMap : p.localMap;
+            java.util.Map<String, String> dst =
+                pull ? p.localMap : p.remoteMap;
+            for (String path : src.keySet()) {
+                String s = src.get(path);
+                if (!dst.containsKey(path)) {
+                    p.copy.add(path);
+                    continue;
+                }
+                String d = dst.get(path);
+                if (s == null || d == null
+                        || s.isEmpty() || d.isEmpty()) {
+                    p.conflict.add(path);
+                    continue;
+                }
+                if (s.equals(d)) {
+                    p.skip.add(path);
+                    continue;
+                }
+                String b = baseMap.get(path);
+                if (b != null && d.equals(b) && !s.equals(b))
+                    p.copy.add(path);
+                else p.conflict.add(path);
+            }
+            for (String path : dst.keySet())
+                if (!src.containsKey(path)) p.destOnly++;
+            java.util.Collections.sort(p.copy);
+            java.util.Collections.sort(p.conflict);
+            pendingSync = p;
+            showSyncPlan(p, baseMap);
+        } catch (Exception e) {
+            toastOnUi("Sync failed: " + e.getMessage()
+                + " - is the desktop IDE running in LAN mode on "
+                + "the same WiFi?");
+        }
+    }
+
+    private void showSyncPlan(final SyncPlanData p,
+            final java.util.Map<String, String> baseMap) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                StringBuilder m = new StringBuilder();
+                m.append(p.copy.size()).append(" file(s) to copy, ")
+                 .append(p.skip.size()).append(" unchanged, ")
+                 .append(p.conflict.size()).append(" conflict(s), ")
+                 .append(p.destOnly)
+                 .append(" only on the receiving side (left alone).");
+                if (!p.conflict.isEmpty()) {
+                    m.append("\n\nConflicts (changed on both "
+                        + "sides - you will choose per file):");
+                    for (String c : p.conflict)
+                        m.append("\n• ").append(c);
+                }
+                new AlertDialog.Builder(MainActivity.this)
+                    .setTitle(p.pull ? "Pull plan" : "Push plan")
+                    .setMessage(m.toString())
+                    .setPositiveButton("Continue",
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d,
+                                    int w) {
+                                if (p.conflict.isEmpty())
+                                    startSyncExecute(p, baseMap);
+                                else
+                                    askSyncResolution(p, baseMap, 0);
+                            }
+                        })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            }
+        });
+    }
+
+    private void askSyncResolution(final SyncPlanData p,
+            final java.util.Map<String, String> baseMap,
+            final int idx) {
+        final String path = p.conflict.get(idx);
+        new AlertDialog.Builder(this)
+            .setTitle("Conflict: " + path)
+            .setMessage("This file changed on both the phone "
+                + "and the PC since the last sync.")
+            .setItems(new CharSequence[] {
+                    "Keep mine (phone)",
+                    "Keep theirs (PC)",
+                    "Keep both (theirs saved as a .conflict copy)"},
+                new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        p.resolutions.put(path,
+                            w == 0 ? "mine"
+                            : w == 1 ? "theirs" : "both");
+                        if (idx + 1 < p.conflict.size())
+                            askSyncResolution(p, baseMap, idx + 1);
+                        else startSyncExecute(p, baseMap);
+                    }
+                })
+            .setNegativeButton("Cancel sync", null)
+            .show();
+    }
+
+    private void startSyncExecute(final SyncPlanData p,
+            final java.util.Map<String, String> baseMap) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                executeSync(p, baseMap);
+            }
+        }).start();
+    }
+
+    private String syncReadRemote(String base, String path)
+            throws Exception {
+        org.json.JSONObject d = new org.json.JSONObject(
+            syncHttpGet(base + "/api/file?path="
+                + java.net.URLEncoder.encode(path, "UTF-8")));
+        if (d.has("error")) throw new Exception(d.getString("error"));
+        return d.getString("content");
+    }
+
+    private String syncReadLocal(String path)
+            throws java.io.IOException {
+        File f = new File(server.workspaceDir(), path);
+        return new String(readAllBytes(f),
+            java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    // Write to the PC through its guarded apply. Returns
+    // false when the guard held the file back.
+    private boolean syncWriteRemote(String base, String path,
+            String content, String guardHash) throws Exception {
+        org.json.JSONArray arr = new org.json.JSONArray();
+        org.json.JSONObject fo = new org.json.JSONObject();
+        fo.put("path", path);
+        fo.put("content", content);
+        arr.put(fo);
+        org.json.JSONObject guard = new org.json.JSONObject();
+        guard.put(path, guardHash == null ? "" : guardHash);
+        org.json.JSONObject payload = new org.json.JSONObject();
+        payload.put("files", arr);
+        payload.put("guard", guard);
+        byte[] bytes = payload.toString().getBytes(
+            java.nio.charset.StandardCharsets.UTF_8);
+        java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+            new java.net.URL(base + "/api/sync/apply")
+                .openConnection();
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(60000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json");
+        OutputStream o = conn.getOutputStream();
+        o.write(bytes);
+        o.close();
+        org.json.JSONObject d = new org.json.JSONObject(
+            readAll(conn.getInputStream()));
+        if (d.has("error")) throw new Exception(d.getString("error"));
+        return d.optJSONArray("guarded") == null
+            || d.optJSONArray("guarded").length() == 0;
+    }
+
+    // Write a phone file, guarded by the plan-time local
+    // hash ("" = the file was absent). False = held back.
+    private boolean syncWriteLocal(String path, String content,
+            String guardHash) throws java.io.IOException {
+        File root = server.workspaceDir();
+        File dest = new File(root, path);
+        String cur = "";
+        if (dest.isFile())
+            cur = syncSha256(readAllBytes(dest));
+        if (!cur.equals(guardHash == null ? "" : guardHash))
+            return false;
+        if (dest.getParentFile() != null)
+            dest.getParentFile().mkdirs();
+        FileOutputStream o = new FileOutputStream(dest);
+        o.write(content.getBytes(
+            java.nio.charset.StandardCharsets.UTF_8));
+        o.close();
+        return true;
+    }
+
+    private void executeSync(SyncPlanData p,
+            java.util.Map<String, String> baseMap) {
+        int applied = 0, guarded = 0, failed = 0;
+        boolean localTouched = false;
+        String date = new java.text.SimpleDateFormat("yyyyMMdd",
+            java.util.Locale.US).format(new java.util.Date());
+        List<String> paths = new ArrayList<>();
+        paths.addAll(p.copy);
+        for (String c : p.conflict) paths.add(c);
+        java.util.Map<String, String> src =
+            p.pull ? p.remoteMap : p.localMap;
+        java.util.Map<String, String> dst =
+            p.pull ? p.localMap : p.remoteMap;
+        for (String path : paths) {
+            String action = p.copy.contains(path) ? "copy"
+                : p.resolutions.get(path);
+            if (action == null) action = "hold";
+            try {
+                if (action.equals("copy")
+                        || action.equals("both")) {
+                    // The winning content at the path: for
+                    // copy it is the source's; for both it
+                    // is the phone's ("mine").
+                    String win;
+                    boolean winFromRemote;
+                    if (action.equals("copy")) {
+                        winFromRemote = p.pull;
+                    } else {
+                        winFromRemote = false;
+                    }
+                    win = winFromRemote
+                        ? syncReadRemote(p.base, path)
+                        : syncReadLocal(path);
+                    boolean ok;
+                    if (p.pull) {
+                        ok = syncWriteLocal(path, win,
+                            dst.get(path));
+                        localTouched = localTouched || ok;
+                    } else {
+                        ok = syncWriteRemote(p.base, path, win,
+                            dst.get(path));
+                    }
+                    if (ok) applied++; else guarded++;
+                    if (action.equals("both") && ok) {
+                        // Preserve the PC version beside
+                        // the winner, on both sides.
+                        String theirs = syncReadRemote(
+                            p.base, path);
+                        String cname = path + ".conflict-"
+                            + date;
+                        if (syncWriteLocal(cname, theirs, ""))
+                            applied++;
+                        else guarded++;
+                        localTouched = true;
+                        if (syncWriteRemote(p.base, cname,
+                                theirs, ""))
+                            applied++;
+                        else guarded++;
+                    }
+                } else if (action.equals("mine")) {
+                    // Phone content wins on both sides.
+                    String mine = syncReadLocal(path);
+                    if (p.pull) {
+                        if (syncWriteRemote(p.base, path, mine,
+                                src.get(path)))
+                            applied++;
+                        else guarded++;
+                    } else {
+                        if (syncWriteRemote(p.base, path, mine,
+                                dst.get(path)))
+                            applied++;
+                        else guarded++;
+                    }
+                } else if (action.equals("theirs")) {
+                    // PC content wins on both sides.
+                    String theirs = syncReadRemote(p.base, path);
+                    if (syncWriteLocal(path, theirs,
+                            p.localMap.get(path)))
+                        applied++;
+                    else guarded++;
+                    localTouched = true;
+                }
+                // "hold" cannot occur: every conflict was
+                // resolved in the dialog chain.
+            } catch (Exception e) {
+                failed++;
+            }
+        }
+        if (guarded == 0 && failed == 0) {
+            // Save the agreed hashes as the next base.
+            try {
+                org.json.JSONObject next =
+                    new org.json.JSONObject();
+                for (String path : p.skip)
+                    next.put(path, src.get(path));
+                for (String path : paths) {
+                    String action = p.copy.contains(path)
+                        ? "copy" : p.resolutions.get(path);
+                    if (action == null) continue;
+                    if (action.equals("theirs"))
+                        next.put(path, p.remoteMap.get(path));
+                    else if (action.equals("mine")
+                            || action.equals("copy")
+                            || action.equals("both"))
+                        next.put(path, p.pull
+                            ? p.remoteMap.get(path)
+                            : p.localMap.get(path));
+                    if (action.equals("both"))
+                        next.put(path + ".conflict-" + date,
+                            p.remoteMap.get(path));
+                }
+                getSharedPreferences("ghostide", MODE_PRIVATE)
+                    .edit().putString("syncBase:" + p.base,
+                        next.toString()).apply();
+            } catch (Exception ignored) {}
+        }
+        toastOnUi("Sync done: " + applied + " file(s) written"
+            + (guarded > 0 ? ", " + guarded + " held back "
+                + "(changed since the plan - sync again to "
+                + "re-plan)" : "")
+            + (failed > 0 ? ", " + failed + " failed" : ""));
+        if (localTouched) reloadIdeOnUi();
     }
 
     private static boolean isTextFile(File f) {
@@ -1962,90 +2377,6 @@ public class MainActivity extends Activity {
             "yml", "yaml", "toml", "ini", "cfg", "csv", "gitignore"};
         for (String e : ok) if (e.equals(ext)) return true;
         return false;
-    }
-
-    private void doSyncPull(String base) {
-        try {
-            java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
-                new java.net.URL(base + "/api/sync/bundle")
-                    .openConnection();
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(60000);
-            String body = readAll(conn.getInputStream());
-            org.json.JSONObject d = new org.json.JSONObject(body);
-            if (d.has("error")) {
-                toastOnUi("Sync failed: " + d.getString("error"));
-                return;
-            }
-            org.json.JSONArray files = d.getJSONArray("files");
-            File root = server.workspaceDir();
-            int n = 0;
-            for (int i = 0; i < files.length(); i++) {
-                org.json.JSONObject fo = files.getJSONObject(i);
-                String path = fo.getString("path");
-                if (path.contains("..") || path.startsWith("/")) continue;
-                File dest = new File(root, path);
-                if (dest.getParentFile() != null)
-                    dest.getParentFile().mkdirs();
-                FileOutputStream o = new FileOutputStream(dest);
-                o.write(fo.getString("content").getBytes(
-                    java.nio.charset.StandardCharsets.UTF_8));
-                o.close();
-                n++;
-            }
-            toastOnUi("Pulled " + n + " file(s) from the PC workspace");
-            reloadIdeOnUi();
-        } catch (Exception e) {
-            toastOnUi("Sync failed: " + e.getMessage()
-                + " - is the desktop IDE running in LAN mode on "
-                + "the same WiFi?");
-        }
-    }
-
-    private void doSyncPush(String base) {
-        try {
-            List<File> files = new ArrayList<>();
-            collectFiles(server.workspaceDir(), files);
-            File root = server.workspaceDir();
-            org.json.JSONArray arr = new org.json.JSONArray();
-            int n = 0;
-            for (File f : files) {
-                if (!isTextFile(f)) continue;
-                org.json.JSONObject fo = new org.json.JSONObject();
-                fo.put("path", root.toURI().relativize(
-                    f.toURI()).getPath());
-                fo.put("content", readTextFile(f));
-                arr.put(fo);
-                n++;
-            }
-            org.json.JSONObject payload = new org.json.JSONObject();
-            payload.put("files", arr);
-            byte[] bytes = payload.toString().getBytes(
-                java.nio.charset.StandardCharsets.UTF_8);
-            java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
-                new java.net.URL(base + "/api/sync/apply")
-                    .openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(60000);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json");
-            OutputStream o = conn.getOutputStream();
-            o.write(bytes);
-            o.close();
-            String resp = readAll(conn.getInputStream());
-            org.json.JSONObject d = new org.json.JSONObject(resp);
-            if (d.has("error")) {
-                toastOnUi("Sync failed: " + d.getString("error"));
-                return;
-            }
-            toastOnUi("Pushed " + d.optInt("applied", n)
-                + " file(s) to the PC");
-        } catch (Exception e) {
-            toastOnUi("Sync failed: " + e.getMessage()
-                + " - is the desktop IDE running in LAN mode on "
-                + "the same WiFi?");
-        }
     }
 
     private static String readAll(InputStream in)

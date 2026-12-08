@@ -33190,6 +33190,108 @@
     };
   } catch (e) {
   }
+  function syncHashMap(files) {
+    const map = {};
+    if (!Array.isArray(files)) return map;
+    for (const f of files) {
+      if (f && typeof f.path === "string" && f.path)
+        map[f.path] = typeof f.sha256 === "string" ? f.sha256 : "";
+    }
+    return map;
+  }
+  function syncPlan(sourceMap, destMap, baseMap) {
+    const copy = [], skip = [], conflict = [], destOnly = [];
+    const base2 = baseMap || {};
+    for (const path of Object.keys(sourceMap || {})) {
+      const s = sourceMap[path];
+      if (!(path in (destMap || {}))) {
+        copy.push(path);
+        continue;
+      }
+      const d = destMap[path];
+      if (!s || !d) {
+        conflict.push(path);
+        continue;
+      }
+      if (s === d) {
+        skip.push(path);
+        continue;
+      }
+      const b = base2[path];
+      if (b && d === b && s !== b) copy.push(path);
+      else conflict.push(path);
+    }
+    for (const path of Object.keys(destMap || {}))
+      if (!(path in (sourceMap || {}))) destOnly.push(path);
+    copy.sort();
+    skip.sort();
+    conflict.sort();
+    destOnly.sort();
+    return { copy, skip, conflict, destOnly };
+  }
+  function syncPlanFor(direction, localMap, remoteMap, baseMap) {
+    return direction === "pull" ? syncPlan(remoteMap, localMap, baseMap) : syncPlan(localMap, remoteMap, baseMap);
+  }
+  function syncConflictName(path, dateStr) {
+    return path + ".conflict-" + dateStr;
+  }
+  function syncResolve(plan, resolutions) {
+    const acts = [];
+    for (const path of plan.copy)
+      acts.push({ path, action: "copy" });
+    for (const path of plan.conflict) {
+      const r = (resolutions || {})[path];
+      acts.push({
+        path,
+        action: r === "mine" || r === "theirs" || r === "both" ? r : "hold"
+      });
+    }
+    return acts;
+  }
+  function syncAllResolved(acts) {
+    return acts.every((a) => a.action !== "hold");
+  }
+  function syncNextBase(sourceMap, destMap, plan, acts, conflictDate) {
+    const next = {};
+    const byPath = {};
+    for (const a of acts) byPath[a.path] = a.action;
+    for (const path of plan.skip)
+      if (sourceMap[path]) next[path] = sourceMap[path];
+    for (const a of acts) {
+      if (a.action === "copy" || a.action === "mine" || a.action === "both")
+        next[a.path] = sourceMap[a.path];
+      else if (a.action === "theirs")
+        next[a.path] = destMap[a.path];
+      if (a.action === "both" && conflictDate)
+        next[syncConflictName(a.path, conflictDate)] = destMap[a.path];
+    }
+    return next;
+  }
+  function syncBaseKey(peer, localWs, remoteWs) {
+    return "ghostide-sync-base:" + peer + "|" + (localWs || "") + "|" + (remoteWs || "");
+  }
+  function syncPlanSummary(plan) {
+    return {
+      copy: plan.copy.length,
+      skip: plan.skip.length,
+      conflict: plan.conflict.length,
+      destOnly: plan.destOnly.length
+    };
+  }
+  try {
+    window.__ghostSyncSafe = {
+      syncHashMap,
+      syncPlan,
+      syncPlanFor,
+      syncConflictName,
+      syncResolve,
+      syncAllResolved,
+      syncNextBase,
+      syncBaseKey,
+      syncPlanSummary
+    };
+  } catch (e) {
+  }
   function currentDocIsLarge() {
     try {
       return !!(view && view.state && isLargeFileSize(view.state.doc.length));
@@ -41739,6 +41841,7 @@
     toolFix: { en: "Fix my tests (AI)", es: "Reparar mis pruebas (IA)" },
     toolTemplates: { en: "New project from template", es: "Nuevo proyecto desde plantilla" },
     toolPair: { en: "Pair mode", es: "Modo en pareja" },
+    toolSync: { en: "LAN sync", es: "Sincronizaci\xF3n LAN" },
     toolBackup: { en: "Encrypted backup", es: "Copia de seguridad cifrada" },
     toolApi: { en: "API client", es: "Cliente API" },
     toolDocs: { en: "Export docs site", es: "Exportar sitio de documentaci\xF3n" },
@@ -45048,6 +45151,7 @@
     { title: "Fix my tests (AI)", run: () => $("toolFix").click() },
     { title: "New project from template", run: () => $("toolTemplates").click() },
     { title: "Pair mode", run: () => $("toolPair").click() },
+    { title: "LAN sync", run: () => $("toolSync").click() },
     { title: "Review changes (pre-commit)", run: () => $("gitReview").click() },
     { title: "Context lab", run: () => $("toolContext").click() },
     { title: "Reference docs", run: () => $("toolRefdocs").click() },
@@ -53552,6 +53656,330 @@
     renderSupPairSection(box);
   }
   $("toolPair").onclick = openPair;
+  var syncPeer = "";
+  try {
+    syncPeer = localStorage.getItem("ghostide-sync-peer") || "";
+  } catch (e) {
+  }
+  var syncSession = null;
+  function syncPeerBase() {
+    let a = (syncPeer || "").trim();
+    if (!a) return "";
+    if (!/^https?:\/\//i.test(a)) a = "http://" + a;
+    if (!/:\d+($|\/)/.test(a)) a = a.replace(/\/?$/, ":5173");
+    return a.replace(/\/$/, "");
+  }
+  async function syncProxyJson(method, url, bodyObj) {
+    const r = await fetch("/api/http", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        method,
+        url,
+        headers: { "Content-Type": "application/json" },
+        body: bodyObj ? JSON.stringify(bodyObj) : void 0
+      })
+    });
+    const d = await r.json();
+    if (d.error) throw new Error(d.error);
+    if (d.status >= 400)
+      throw new Error("peer answered " + d.status);
+    return JSON.parse(d.body || "{}");
+  }
+  async function syncLocalHashes() {
+    const r = await fetch("/api/sync/hashes");
+    const d = await r.json();
+    if (d.error) throw new Error(d.error);
+    return d;
+  }
+  function syncRow(box, text, onclick) {
+    const row = document.createElement("div");
+    row.className = "findRow";
+    row.textContent = text;
+    if (onclick) row.onclick = onclick;
+    box.appendChild(row);
+    return row;
+  }
+  function openSync() {
+    hideTools();
+    $("todoTitle").textContent = "LAN sync (conflict-safe)";
+    const box = $("todoResults");
+    box.textContent = "";
+    $("todoPanel").classList.remove("hidden");
+    const head = document.createElement("div");
+    head.className = "dim";
+    head.textContent = "Sync this workspace with a PC running GhostIDE in LAN mode, on the same WiFi. Nothing is overwritten blindly: you see the plan first, and any file that changed on BOTH sides since the last sync waits for your choice.";
+    box.appendChild(head);
+    syncRow(
+      box,
+      "\u270E PC address: " + (syncPeer || "(not set)"),
+      () => {
+        const v = prompt(
+          "PC address, e.g. 192.168.1.20:",
+          syncPeer
+        );
+        if (v && v.trim()) {
+          syncPeer = v.trim();
+          try {
+            localStorage.setItem(
+              "ghostide-sync-peer",
+              syncPeer
+            );
+          } catch (e) {
+          }
+          openSync();
+        }
+      }
+    );
+    syncRow(
+      box,
+      "\u2B07 Plan a pull (PC \u2192 this device)",
+      () => syncMakePlan("pull")
+    );
+    syncRow(
+      box,
+      "\u2B06 Plan a push (this device \u2192 PC)",
+      () => syncMakePlan("push")
+    );
+    if (syncSession) syncRenderPlan(box);
+  }
+  async function syncMakePlan(direction) {
+    const base2 = syncPeerBase();
+    if (!base2) {
+      alert("Set the PC address first.");
+      return;
+    }
+    const box = $("todoResults");
+    syncRow(box, "Computing the plan\u2026");
+    try {
+      const local = await syncLocalHashes();
+      const remote = await syncProxyJson(
+        "GET",
+        base2 + "/api/sync/hashes"
+      );
+      const localMap = syncHashMap(local.files);
+      const remoteMap = syncHashMap(remote.files);
+      const baseKey = syncBaseKey(
+        base2,
+        local.workspace,
+        remote.workspace
+      );
+      let baseMap = {};
+      try {
+        baseMap = JSON.parse(
+          localStorage.getItem(baseKey) || "{}"
+        );
+      } catch (e) {
+        baseMap = {};
+      }
+      syncSession = {
+        direction,
+        plan: syncPlanFor(
+          direction,
+          localMap,
+          remoteMap,
+          baseMap
+        ),
+        resolutions: {},
+        localMap,
+        remoteMap,
+        localWs: local.workspace,
+        remoteWs: remote.workspace,
+        baseKey
+      };
+      openSync();
+    } catch (e) {
+      alert("Could not plan the sync: " + e.message + " - is the PC's GhostIDE running in LAN mode on the same WiFi?");
+    }
+  }
+  function syncRenderPlan(box) {
+    const s = syncSession;
+    const sum = syncPlanSummary(s.plan);
+    const dir = s.direction === "pull" ? "PC \u2192 this device" : "this device \u2192 PC";
+    const head = document.createElement("div");
+    head.className = "dim";
+    head.textContent = "Plan (" + dir + "): " + sum.copy + " to copy, " + sum.skip + " unchanged, " + sum.conflict + " conflict(s), " + sum.destOnly + " only on the receiving side (left alone).";
+    box.appendChild(head);
+    for (const path of s.plan.conflict) {
+      const r = s.resolutions[path];
+      syncRow(
+        box,
+        "\u26A0 " + path + " - tap to choose: " + (r === "mine" ? "keep mine" : r === "theirs" ? "keep theirs" : r === "both" ? "keep both" : "UNDECIDED"),
+        () => {
+          const order = [
+            void 0,
+            "mine",
+            "theirs",
+            "both"
+          ];
+          const i2 = order.indexOf(s.resolutions[path]);
+          const next = order[(i2 + 1) % order.length];
+          if (next) s.resolutions[path] = next;
+          else delete s.resolutions[path];
+          openSync();
+        }
+      );
+    }
+    syncRow(box, "\u25B6 Execute the sync", () => syncExecute());
+  }
+  async function syncFetchRemoteFile(path) {
+    const d = await syncProxyJson(
+      "GET",
+      syncPeerBase() + "/api/file?path=" + encodeURIComponent(path)
+    );
+    if (d.error) throw new Error(d.error);
+    return d.content;
+  }
+  async function syncFetchLocalFile(path) {
+    const r = await fetch("/api/file?path=" + encodeURIComponent(path));
+    const d = await r.json();
+    if (d.error) throw new Error(d.error);
+    return d.content;
+  }
+  async function syncWriteLocal(path, content2) {
+    const d = await postJson("/api/file", { path, content: content2 });
+    if (d.error) throw new Error(d.error);
+  }
+  async function syncExecute() {
+    const s = syncSession;
+    if (!s) return;
+    const acts = syncResolve(s.plan, s.resolutions);
+    if (!syncAllResolved(acts)) {
+      alert("Every conflict needs a choice first - tap each \u26A0 file to pick mine / theirs / both.");
+      return;
+    }
+    const push = s.direction === "push";
+    const srcMap = push ? s.localMap : s.remoteMap;
+    const dstMap = push ? s.remoteMap : s.localMap;
+    const date = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10).replace(/-/g, "");
+    let applied = 0, guarded = 0, failed = 0;
+    const toDest = [];
+    const toSource = [];
+    try {
+      for (const a of acts) {
+        if (a.action === "copy" || a.action === "mine" || a.action === "both") {
+          const content2 = push ? await syncFetchLocalFile(a.path) : await syncFetchRemoteFile(a.path);
+          toDest.push({
+            path: a.path,
+            content: content2,
+            guard: dstMap[a.path] || ""
+          });
+          if (a.action === "both") {
+            const theirs = push ? await syncFetchRemoteFile(a.path) : await syncFetchLocalFile(a.path);
+            toDest.push({
+              path: syncConflictName(a.path, date),
+              content: theirs,
+              guard: ""
+            });
+            toSource.push({
+              path: syncConflictName(a.path, date),
+              content: theirs
+            });
+          }
+        } else if (a.action === "theirs") {
+          const content2 = push ? await syncFetchRemoteFile(a.path) : await syncFetchLocalFile(a.path);
+          toSource.push({ path: a.path, content: content2 });
+        }
+      }
+    } catch (e) {
+      alert("Sync stopped while gathering files: " + e.message + " - nothing was written yet.");
+      return;
+    }
+    if (push) {
+      try {
+        const files = toDest.map((f) => ({ path: f.path, content: f.content }));
+        const guard = {};
+        for (const f of toDest) guard[f.path] = f.guard;
+        const d = await syncProxyJson(
+          "POST",
+          syncPeerBase() + "/api/sync/apply",
+          { files, guard }
+        );
+        applied += d.applied || 0;
+        guarded += (d.guarded || []).length;
+      } catch (e) {
+        failed += toDest.length;
+      }
+    } else {
+      let nowMap = {};
+      try {
+        nowMap = syncHashMap(
+          (await syncLocalHashes()).files
+        );
+      } catch (e) {
+      }
+      for (const f of toDest) {
+        if ((nowMap[f.path] || "") !== f.guard) {
+          guarded++;
+          continue;
+        }
+        try {
+          await syncWriteLocal(f.path, f.content);
+          applied++;
+        } catch (e) {
+          failed++;
+        }
+      }
+    }
+    let srcNowMap = null;
+    if (push) {
+      try {
+        srcNowMap = syncHashMap(
+          (await syncLocalHashes()).files
+        );
+      } catch (e) {
+        srcNowMap = {};
+      }
+    }
+    for (const f of toSource) {
+      try {
+        if (push) {
+          if ((srcNowMap[f.path] || "") !== (srcMap[f.path] || "")) {
+            guarded++;
+            continue;
+          }
+          await syncWriteLocal(f.path, f.content);
+        } else {
+          const d = await syncProxyJson(
+            "POST",
+            syncPeerBase() + "/api/sync/apply",
+            {
+              files: [{ path: f.path, content: f.content }],
+              guard: { [f.path]: srcMap[f.path] || "" }
+            }
+          );
+          if ((d.guarded || []).length) {
+            guarded++;
+            continue;
+          }
+        }
+        applied++;
+      } catch (e) {
+        failed++;
+      }
+    }
+    if (!guarded && !failed) {
+      const next = syncNextBase(
+        srcMap,
+        dstMap,
+        s.plan,
+        acts,
+        date
+      );
+      try {
+        localStorage.setItem(
+          s.baseKey,
+          JSON.stringify(next)
+        );
+      } catch (e) {
+      }
+    }
+    syncSession = null;
+    loadFiles();
+    alert("Sync done: " + applied + " file(s) written" + (guarded ? ", " + guarded + " held back (changed since the plan - re-plan to see them)" : "") + (failed ? ", " + failed + " failed" : "") + ". Reopen files to see pulled changes.");
+    openSync();
+  }
+  $("toolSync").onclick = openSync;
   async function openBackup() {
     hideTools();
     $("todoTitle").textContent = "Encrypted backup";
