@@ -4223,6 +4223,7 @@ var settings = Object.assign(
     activeLine: true,
     chatFs: "13",
     chatWidth: "360",
+    chatDock: "dock",
     accent: "green",
     notifySound: "soft",
     autoScroll: true,
@@ -24942,6 +24943,217 @@ $("toolVerify").onclick = async () => {
   }
   loadFiles();
 };
+var TRIPANE_MIN_WIDTH = 1100;
+var TP_WIDE_MIN = 900;
+var TP_PANE_MIN = 150;
+var TP_PANE_MAX = 560;
+var TP_DEFAULT_FILES = 210;
+var TP_DEFAULT_CHAT = 360;
+var TP_CHROME_PX = 42;
+var TP_STORE_KEY = "ghostide-tripane";
+var TP_KEY_STEP = 10;
+var TP_KEY_STEP_BIG = 40;
+function tpModeFor(width) {
+  const w = Number(width) || 0;
+  return w >= TRIPANE_MIN_WIDTH ? "tripane" : w > TP_WIDE_MIN ? "wide" : "phone";
+}
+function tpOrientationClass(w, h) {
+  return (Number(w) || 0) >= (Number(h) || 0) ? "land" : "port";
+}
+function tpDockMode(v) {
+  return v === "overlay" ? "overlay" : "dock";
+}
+function tpClampWidth(w) {
+  const n = Math.round(Number(w));
+  if (!isFinite(n)) return null;
+  return Math.max(
+    TP_PANE_MIN,
+    Math.min(TP_PANE_MAX, n)
+  );
+}
+function tpNormPane(raw) {
+  const p = {
+    files: null,
+    chat: null,
+    treeOff: false,
+    chatOff: false
+  };
+  if (!raw || typeof raw !== "object") return p;
+  if (raw.files != null)
+    p.files = tpClampWidth(raw.files);
+  if (raw.chat != null)
+    p.chat = tpClampWidth(raw.chat);
+  p.treeOff = raw.treeOff === true;
+  p.chatOff = raw.chatOff === true;
+  return p;
+}
+function tpNormalizeState(raw) {
+  let o = raw;
+  if (typeof raw === "string") {
+    try {
+      o = JSON.parse(raw);
+    } catch (e) {
+      o = null;
+    }
+  }
+  if (!o || typeof o !== "object") o = {};
+  return {
+    land: tpNormPane(o.land),
+    port: tpNormPane(o.port)
+  };
+}
+function tpEffWidth(which, pane) {
+  const v = pane ? pane[which] : null;
+  if (v != null) return v;
+  return which === "files" ? TP_DEFAULT_FILES : TP_DEFAULT_CHAT;
+}
+function tpPlan(state, oclass, width, height, dock, hingeH) {
+  const mode = tpModeFor(width);
+  if (mode !== "tripane")
+    return { mode, tripane: false, oclass };
+  const pane = state[oclass] || tpNormPane(null);
+  const overlay = tpDockMode(dock) === "overlay";
+  const filesOcc = pane.treeOff || hingeH ? 0 : tpEffWidth("files", pane);
+  const chatOcc = pane.chatOff || overlay ? 0 : tpEffWidth("chat", pane);
+  return {
+    mode,
+    tripane: true,
+    oclass,
+    treeOff: pane.treeOff,
+    chatOff: pane.chatOff,
+    dock: overlay ? "overlay" : "dock",
+    hingeH: !!hingeH,
+    filesW: hingeH ? null : pane.files,
+    chatW: overlay ? null : pane.chat,
+    editorW: Math.max(0, (Number(width) || 0) - filesOcc - chatOcc - TP_CHROME_PX),
+    ariaFiles: tpEffWidth("files", pane),
+    ariaChat: tpEffWidth("chat", pane)
+  };
+}
+function tpResizeKey(which, key, shiftKey, cur) {
+  const step = shiftKey ? TP_KEY_STEP_BIG : TP_KEY_STEP;
+  let w = null;
+  if (key === "Home") w = TP_PANE_MIN;
+  else if (key === "End") w = TP_PANE_MAX;
+  else if (key === "ArrowRight")
+    w = cur + (which === "files" ? step : -step);
+  else if (key === "ArrowLeft")
+    w = cur + (which === "files" ? -step : step);
+  if (w == null) return null;
+  return tpClampWidth(w);
+}
+function tpPosture(env) {
+  const out = {
+    available: false,
+    segH: 0,
+    segV: 0,
+    folded: false,
+    source: "none"
+  };
+  if (!env) return out;
+  let mh = null, mv = null;
+  try {
+    mh = env.mq("(horizontal-viewport-segments: 2)");
+  } catch (e) {
+  }
+  try {
+    mv = env.mq("(vertical-viewport-segments: 2)");
+  } catch (e) {
+  }
+  if (mh === true) out.segH = 2;
+  if (mv === true) out.segV = 2;
+  if (out.segH || out.segV) {
+    out.available = true;
+    out.source = "segments";
+  }
+  if (env.posture === "folded" || env.posture === "flat") {
+    out.folded = env.posture === "folded";
+    if (!out.available) {
+      out.available = true;
+      out.source = "posture";
+    }
+  }
+  return out;
+}
+function createTriPane(env) {
+  let state = tpNormalizeState(env.read());
+  let lastMode = "phone", lastClass = "land";
+  function save() {
+    try {
+      env.write(JSON.stringify(state));
+    } catch (e) {
+    }
+  }
+  function plan(width, height) {
+    lastClass = tpOrientationClass(width, height);
+    const post = tpPosture(env.postureEnv());
+    const p = tpPlan(
+      state,
+      lastClass,
+      width,
+      height,
+      env.dock(),
+      post.segH === 2
+    );
+    p.posture = post;
+    lastMode = p.mode;
+    return p;
+  }
+  function pane() {
+    return state[lastClass];
+  }
+  function togglePane(which) {
+    const p = pane();
+    if (which === "files") p.treeOff = !p.treeOff;
+    else if (which === "chat") p.chatOff = !p.chatOff;
+    else return null;
+    save();
+    return p;
+  }
+  function resizeTo(which, w) {
+    const c = tpClampWidth(w);
+    if (c == null) return null;
+    pane()[which] = c;
+    save();
+    return c;
+  }
+  function keyResize(which, key, shiftKey) {
+    const cur = tpEffWidth(which, pane());
+    const w = tpResizeKey(which, key, shiftKey, cur);
+    if (w == null) return null;
+    return resizeTo(which, w);
+  }
+  return {
+    plan,
+    togglePane,
+    resizeTo,
+    keyResize,
+    mode: () => lastMode,
+    oclass: () => lastClass,
+    state: () => state
+  };
+}
+try {
+  window.__ghostTriPane = {
+    TRIPANE_MIN_WIDTH,
+    TP_PANE_MIN,
+    TP_PANE_MAX,
+    TP_DEFAULT_FILES,
+    TP_DEFAULT_CHAT,
+    TP_STORE_KEY,
+    tpModeFor,
+    tpOrientationClass,
+    tpDockMode,
+    tpClampWidth,
+    tpNormalizeState,
+    tpEffWidth,
+    tpPlan,
+    tpResizeKey,
+    tpPosture,
+    createTriPane
+  };
+} catch (e) {
+}
 function applyBigScreen(on) {
   document.body.classList.toggle("bigscreen", on);
   try {
@@ -24972,17 +25184,12 @@ function paneDrag(handle, target, side) {
       let w = side === "left" ? startW + (ev.clientX - startX) : startW - (ev.clientX - startX);
       w = Math.max(150, Math.min(560, w));
       target.style.width = w + "px";
+      tpDragMoved(side, w);
     };
     const up = () => {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
-      try {
-        localStorage.setItem("ghostide-panes", JSON.stringify({
-          files: $("files").style.width || "",
-          chat: $("chat").style.width || ""
-        }));
-      } catch (err) {
-      }
+      tpDragEnded(side);
     };
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", up);
@@ -25012,6 +25219,189 @@ window.addEventListener("resize", () => {
     $("chat").style.width = "";
   }
 });
+var tpCtrl = null;
+function tpLegacyWidths() {
+  try {
+    const p = JSON.parse(
+      localStorage.getItem("ghostide-panes") || "{}"
+    );
+    if (window.innerWidth > 900) {
+      if (p.files) $("files").style.width = p.files;
+      if (p.chat) $("chat").style.width = p.chat;
+    }
+  } catch (e) {
+  }
+}
+function tpApplyPlan(p) {
+  const b = document.body;
+  if (!p.tripane) {
+    if (b.classList.contains("tripane")) {
+      b.classList.remove(
+        "tripane",
+        "tree-off",
+        "chat-off",
+        "chat-overlay",
+        "tp-hinge-h"
+      );
+      $("files").style.width = "";
+      $("chat").style.width = "";
+      if (p.mode === "wide") tpLegacyWidths();
+    }
+    return;
+  }
+  const entering = !b.classList.contains("tripane");
+  if (entering) {
+    $("files").style.width = "";
+    $("chat").style.width = "";
+  }
+  b.classList.add("tripane");
+  b.classList.toggle("tree-off", p.treeOff);
+  b.classList.toggle("chat-off", p.chatOff);
+  b.classList.toggle(
+    "chat-overlay",
+    p.dock === "overlay"
+  );
+  b.classList.toggle("tp-hinge-h", !!p.hingeH);
+  if (p.hingeH) $("files").style.width = "";
+  else if (p.filesW != null)
+    $("files").style.width = p.filesW + "px";
+  if (p.dock === "overlay")
+    $("chat").style.width = "";
+  else if (p.chatW != null)
+    $("chat").style.width = p.chatW + "px";
+  $("dragFiles").setAttribute(
+    "aria-valuenow",
+    String(p.ariaFiles)
+  );
+  $("dragChat").setAttribute(
+    "aria-valuenow",
+    String(p.ariaChat)
+  );
+}
+function tpRefresh() {
+  if (!tpCtrl) return;
+  tpApplyPlan(tpCtrl.plan(
+    window.innerWidth,
+    window.innerHeight
+  ));
+}
+function tpDragMoved(side, w) {
+  const h = side === "left" ? $("dragFiles") : $("dragChat");
+  if (h) h.setAttribute(
+    "aria-valuenow",
+    String(Math.round(w))
+  );
+}
+function tpDragEnded(side) {
+  if (tpCtrl && tpCtrl.mode() === "tripane") {
+    const el = side === "left" ? $("files") : $("chat");
+    tpCtrl.resizeTo(side === "left" ? "files" : "chat", parseFloat(el.style.width));
+    tpRefresh();
+    return;
+  }
+  try {
+    localStorage.setItem(
+      "ghostide-panes",
+      JSON.stringify({
+        files: $("files").style.width || "",
+        chat: $("chat").style.width || ""
+      })
+    );
+  } catch (err) {
+  }
+}
+try {
+  tpCtrl = createTriPane({
+    read() {
+      try {
+        return localStorage.getItem(TP_STORE_KEY);
+      } catch (e) {
+        return null;
+      }
+    },
+    write(s) {
+      try {
+        localStorage.setItem(TP_STORE_KEY, s);
+      } catch (e) {
+      }
+    },
+    dock() {
+      return tpDockMode(settings.chatDock);
+    },
+    postureEnv() {
+      return {
+        mq(q) {
+          try {
+            return window.matchMedia(q).matches;
+          } catch (e) {
+            return null;
+          }
+        },
+        posture: typeof navigator !== "undefined" && navigator.devicePosture ? navigator.devicePosture.type : void 0
+      };
+    }
+  });
+} catch (e) {
+  tpCtrl = null;
+}
+if (tpCtrl) {
+  const tpToggle = (which) => () => {
+    tpCtrl.togglePane(which);
+    tpRefresh();
+  };
+  $("treeCollapseBtn").onclick = tpToggle("files");
+  $("treeRail").onclick = tpToggle("files");
+  $("chatCollapseBtn").onclick = tpToggle("chat");
+  $("chatRail").onclick = tpToggle("chat");
+  for (const [id, which] of [
+    ["dragFiles", "files"],
+    ["dragChat", "chat"]
+  ]) {
+    $(id).addEventListener("keydown", (e) => {
+      if (tpCtrl.mode() === "tripane") {
+        const w2 = tpCtrl.keyResize(
+          which,
+          e.key,
+          e.shiftKey
+        );
+        if (w2 != null) {
+          e.preventDefault();
+          tpRefresh();
+        }
+        return;
+      }
+      if (window.innerWidth <= 900) return;
+      const el = which === "files" ? $("files") : $("chat");
+      const cur = Math.round(
+        el.getBoundingClientRect().width
+      );
+      const w = tpResizeKey(
+        which,
+        e.key,
+        e.shiftKey,
+        cur
+      );
+      if (w == null) return;
+      e.preventDefault();
+      el.style.width = w + "px";
+      $(id).setAttribute("aria-valuenow", String(w));
+      tpDragEnded(which === "files" ? "left" : "right");
+    });
+  }
+  $("setChatDock").value = tpDockMode(settings.chatDock);
+  $("setChatDock").onchange = (e) => {
+    settings.chatDock = e.target.value;
+    saveSettings();
+    tpRefresh();
+  };
+  window.addEventListener("resize", tpRefresh);
+  if (typeof navigator !== "undefined" && navigator.devicePosture && navigator.devicePosture.addEventListener)
+    navigator.devicePosture.addEventListener(
+      "change",
+      tpRefresh
+    );
+  tpRefresh();
+}
 var uxViewportPrevH = null;
 var physKbdSeen = false;
 function uxKeepCursorVisible() {
@@ -25101,12 +25491,22 @@ var KBD_ACTIONS = {
     else $("termClose").click();
   },
   filesToggle() {
+    if (tpCtrl && tpCtrl.mode() === "tripane") {
+      tpCtrl.togglePane("files");
+      tpRefresh();
+      return;
+    }
     $("viewFiles").click();
   },
   gitToggle() {
     $("viewGit").click();
   },
   chatToggle() {
+    if (tpCtrl && tpCtrl.mode() === "tripane") {
+      tpCtrl.togglePane("chat");
+      tpRefresh();
+      return;
+    }
     $("viewChat").click();
   },
   formatDoc() {

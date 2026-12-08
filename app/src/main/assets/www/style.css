@@ -1468,3 +1468,89 @@ input:focus, select:focus, textarea:focus {
 #ctxMenu .ctxSep {
   height: 1px; background: var(--line); margin: 3px 2px;
 }
+
+/* ---------- v3.44.0: tri-pane wide layout ----------
+   At 1100px and up (body.tripane, set by the
+   @@TRIPANE@@ glue only at that width) the three
+   panes that already share the row - file tree,
+   editor, chat - become a real workstation layout:
+   each side pane collapses (its space returns to
+   the editor), a slim rail at the screen edge brings
+   it back, and chat can float as an overlay instead
+   of docking. Widths and collapse state persist per
+   orientation class (the @@TRIPANE@@ block owns the
+   math). Everything in this section is keyed to
+   min-width: 1100px or to body.tripane, which never
+   exists below 1100px: phone and portrait-tablet
+   rules above are untouched, byte for byte. The
+   collapse buttons and rails do not exist at all
+   outside tri-pane. */
+#treeCollapseBtn, #chatCollapseBtn, .paneRail {
+  display: none;
+}
+@media (min-width: 901px) {
+  /* The G33 drag handles are focusable separators
+     now (v3.44): the focus ring must be visible at
+     every width where a handle can be tabbed to. */
+  .dragHandle:focus-visible {
+    outline: 2px solid var(--ghost-accent-hi);
+    outline-offset: -2px;
+    background: var(--accent-soft);
+  }
+}
+@media (min-width: 1100px) {
+  body.tripane #treeCollapseBtn,
+  body.tripane #chatCollapseBtn { display: inline-block; }
+  body.tripane.tree-off #files,
+  body.tripane.tree-off #dragFiles { display: none; }
+  body.tripane.chat-off #chat,
+  body.tripane.chat-off #dragChat { display: none; }
+  body.tripane .paneRail {
+    position: fixed; top: 50%; z-index: 65;
+    transform: translateY(-50%);
+    width: 26px; min-height: 76px; padding: 10px 0;
+    align-items: center; justify-content: center;
+    font-size: 17px; color: var(--ink-soft);
+    background: var(--panel-2);
+  }
+  body.tripane.tree-off #treeRail {
+    display: flex; left: 0;
+    border-radius: 0 10px 10px 0; border-left: 0;
+  }
+  body.tripane.chat-off #chatRail {
+    display: flex; right: 0;
+    border-radius: 10px 0 0 10px; border-right: 0;
+  }
+  /* Chat as a floating overlay instead of a docked
+     pane: same panel, same state, lifted out of the
+     row so the editor keeps the full width. Its
+     resizer leaves with it (the width comes from
+     the chat-width setting while it floats). */
+  body.tripane.chat-overlay #chat {
+    position: fixed; top: 64px; right: 12px; bottom: 12px;
+    z-index: 70; border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.55);
+  }
+  body.tripane.chat-overlay #dragChat { display: none; }
+}
+/* Foldable posture, the part CSS can honestly do:
+   when the UA actually reports two horizontal
+   viewport segments, the tree/editor seam is pinned
+   to the segment boundary - the tree takes the
+   first segment (minus the row's own padding, gap
+   and its border), and its resizer steps aside,
+   since the width is the hinge's, not the user's.
+   Where segments are not reported this block never
+   matches and the layout is the plain tri-pane one.
+   The matching JS (@@TRIPANE@@ tpPosture) clears
+   the tree's inline width in this state so this
+   rule, not a stale drag width, governs. */
+@media (min-width: 1100px) and
+  (horizontal-viewport-segments: 2) {
+  body.tripane #files {
+    width: calc(env(viewport-segment-width 0 0, 210px)
+      - 26px);
+  }
+  body.tripane #dragFiles { display: none; }
+}

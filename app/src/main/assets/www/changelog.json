@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.44.0",
+   "date": "Dec 8, 2026",
+   "goal": "Foldable / tablet tri-pane layout",
+   "summary": "Both trains bumped together per check_versions.py: 3.43.0 -> 3.44.0, Android versionCode 242 -> 243; the six Python health-version pins moved to 3.44.0, the cycle1 update-feed fixture moved ahead one train to 3.45.0, and"
+  },
+  {
    "version": "3.43.0",
    "date": "Dec 8, 2026",
    "goal": "External keyboard + mouse / DeX pass",

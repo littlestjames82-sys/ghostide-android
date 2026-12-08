@@ -72,7 +72,7 @@ setTimeout(function () {
 </header>
 <main>
   <aside id="files" aria-label="Files panel">
-    <div class="panel-head"><span id="filesHeadTxt">FILES</span> <span><button id="wsBtn" title="Open a different folder (desktop)" aria-label="Open a different folder">📂</button> <button id="treeSortBtn" aria-label="Toggle file tree order" title="Toggle the file tree order: server order or A-Z">⇅</button> <button id="newFileBtn" title="New file">+ New</button></span></div>
+    <div class="panel-head"><span id="filesHeadTxt">FILES</span> <span><button id="treeCollapseBtn" title="Collapse the file tree (wide screens)" aria-label="Collapse file tree">«</button><button id="wsBtn" title="Open a different folder (desktop)" aria-label="Open a different folder">📂</button> <button id="treeSortBtn" aria-label="Toggle file tree order" title="Toggle the file tree order: server order or A-Z">⇅</button> <button id="newFileBtn" title="New file">+ New</button></span></div>
     <input id="fileFilter" aria-label="Filter files" type="text" placeholder="Filter files…">
     <div id="wsPath" class="hint"></div>
     <div id="watchFeed" class="dim"></div>
@@ -149,7 +149,7 @@ setTimeout(function () {
     </div>
     <div class="hint">Files save for real, in the workspace folder.</div>
   </aside>
-  <div id="dragFiles" class="dragHandle" title="Drag to resize"></div>
+  <div id="dragFiles" class="dragHandle" title="Drag or use arrow keys to resize the file tree" tabindex="0" role="separator" aria-orientation="vertical" aria-label="Resize file tree" aria-valuemin="150" aria-valuemax="560" aria-valuenow="210"></div>
   <section id="editorWrap" aria-label="Editor">
     <div id="tabBar"></div>
     <div id="tabActions">
@@ -251,10 +251,10 @@ setTimeout(function () {
       <span id="autocompleteState">autocomplete: idle (pause typing; tap a suggestion or press Tab to accept)</span>
     </div>
   </section>
-  <div id="dragChat" class="dragHandle" title="Drag to resize"></div>
+  <div id="dragChat" class="dragHandle" title="Drag or use arrow keys to resize the chat pane" tabindex="0" role="separator" aria-orientation="vertical" aria-label="Resize chat pane" aria-valuemin="150" aria-valuemax="560" aria-valuenow="360"></div>
   <aside id="chat" aria-label="Ghost chat">
     <div id="sheetGrip" aria-hidden="true"></div>
-    <div class="panel-head"><span id="chatHeadTxt">GHOST CHAT</span> <span><select id="chatModelSel" aria-label="Chat model" class="modelsel" title="Chat model - switch without losing this conversation"><option value="">model…</option></select> <span id="chatModelState" class="dim"></span> <button id="fsDown" title="Smaller chat text">A-</button> <button id="fsUp" title="Bigger chat text">A+</button> <button id="chatToggle" aria-label="Collapse chat">▾</button></span></div>
+    <div class="panel-head"><span id="chatHeadTxt">GHOST CHAT</span> <span><select id="chatModelSel" aria-label="Chat model" class="modelsel" title="Chat model - switch without losing this conversation"><option value="">model…</option></select> <span id="chatModelState" class="dim"></span> <button id="fsDown" title="Smaller chat text">A-</button> <button id="fsUp" title="Bigger chat text">A+</button> <button id="chatCollapseBtn" title="Collapse chat (wide screens)" aria-label="Collapse chat pane">»</button> <button id="chatToggle" aria-label="Collapse chat">▾</button></span></div>
     <div id="chatLog" role="log" aria-live="polite" aria-label="Chat messages"></div>
     <button id="jumpLatest" class="hidden">↓ Latest</button>
     <div class="chat-input">
@@ -383,6 +383,8 @@ setTimeout(function () {
   <button id="agentPillPause" aria-label="Pause or resume the agent" title="Pause or resume the agent between steps">⏸</button>
   <button id="agentPillStop" aria-label="Stop the agent" title="Stop the agent">■</button>
 </div>
+<button id="treeRail" class="paneRail" title="Show the file tree" aria-label="Show file tree">›</button>
+<button id="chatRail" class="paneRail" title="Show chat" aria-label="Show chat pane">‹</button>
 </main>
 <div id="fileMenu" class="hidden">
   <button id="menuRename">Rename / move</button>
@@ -1052,6 +1054,11 @@ setTimeout(function () {
       <option value="360">Default</option>
       <option value="460">Wide</option>
       <option value="560">Extra wide</option>
+    </select></label>
+  <label>Chat on wide screens (1100px and up)
+    <select id="setChatDock">
+      <option value="dock">Docked pane</option>
+      <option value="overlay">Floating overlay</option>
     </select></label>
   <label><input type="checkbox" id="setBubbles"> Message bubbles</label>
   <label><input type="checkbox" id="setRoleLabels"> Show who labels (You / Ghost)</label>
