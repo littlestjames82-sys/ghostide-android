@@ -4637,6 +4637,15 @@ try {
   };
 } catch (e) {
 }
+function jsRunTitle(d) {
+  let t = "$ " + d.cmd + "  \xB7  exit " + d.code + "  \xB7  " + d.ms + " ms";
+  if (d && d.engine) t += "  \xB7  " + d.engine;
+  return t;
+}
+try {
+  window.__ghostJsRun = { jsRunTitle };
+} catch (e) {
+}
 var BUILTIN_FORMAT_TOOL = "Built-in formatter";
 var FORMAT_HTML_VOID = {
   area: 1,
@@ -9188,7 +9197,7 @@ $("runBtn").onclick = async () => {
     $("runOut").textContent = d.error + "\n\n(Runs are local and unsandboxed: your machine, your code.)";
     return;
   }
-  $("runTitle").textContent = "$ " + d.cmd + "  \xB7  exit " + d.code + "  \xB7  " + d.ms + " ms";
+  $("runTitle").textContent = jsRunTitle(d);
   $("runOut").textContent = (d.stdout || "") + (d.stderr ? "\n\u2014 stderr \u2014\n" + d.stderr : "") || "(no output)";
   tourObserve({
     type: "run",

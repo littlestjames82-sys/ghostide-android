@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.35.0";
+    static final String VERSION = "3.36.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -2279,12 +2279,59 @@ public final class IdeServer {
         }
         if (path.equals("/api/run") && method.equals("POST")) {
             // Roadmap G9: Python files run on the bundled
-            // interpreter; everything else keeps the honest
-            // desktop-only answer from the stub below.
+            // interpreter. v3.36.0: JavaScript files run on
+            // the bundled QuickJS-NG interpreter the same
+            // way (separate child process, no bridge);
+            // everything else keeps the honest desktop-only
+            // answer from the stub below.
             try {
                 Map<String, Object> d = Json.obj(Json.parse(
                     new String(body, StandardCharsets.UTF_8)));
                 String rel = Json.str(d, "path", "");
+                if (rel.endsWith(".js") || rel.endsWith(".mjs")) {
+                    File f = safe(rel);
+                    if (!f.isFile())
+                        throw new IOException("no such file: " + rel);
+                    List<String> cmd = new ArrayList<>();
+                    cmd.add(qjsBin());
+                    // --std exposes the std/os globals,
+                    // the qjs standalone's documented
+                    // surface; module vs classic script
+                    // is autodetected from the source, so
+                    // ES-module entries with relative
+                    // imports run as-is.
+                    cmd.add("--std");
+                    cmd.add(f.getAbsolutePath());
+                    ProcResult r;
+                    try {
+                        r = runProcess(cmd, workspace, 20,
+                            jsEnv());
+                    } catch (IOException ioe) {
+                        throw new IOException("bundled "
+                            + "JavaScript engine failed to "
+                            + "start on this device: "
+                            + msg(ioe));
+                    }
+                    String runOut = r.stdout;
+                    if (runOut.length() > 32768)
+                        runOut = runOut.substring(
+                            runOut.length() - 32768);
+                    String runErr = r.stderr;
+                    if (runErr.length() > 8192)
+                        runErr = runErr.substring(
+                            runErr.length() - 8192);
+                    sendJson(out, "{\"ok\":true,\"code\":" + r.code
+                        + ",\"stdout\":" + Json.quote(runOut)
+                        + ",\"stderr\":" + Json.quote(runErr)
+                        + ",\"ms\":" + r.ms
+                        + ",\"cmd\":"
+                        + Json.quote("qjs " + rel)
+                        + ",\"engine\":"
+                        + Json.quote("JavaScript \u00b7 built-in "
+                            + "engine (QuickJS-NG 0.18.0)")
+                        + "}");
+                    return;
+                }
                 if (rel.endsWith(".py")) {
                     File f = safe(rel);
                     if (!f.isFile())
@@ -3145,7 +3192,8 @@ public final class IdeServer {
                 || path.equals("/api/context")) {
             String what = path.equals("/api/run")
                 ? "Running this file type isn't available in the "
-                  + "phone build (Python files run on-device)."
+                  + "phone build (Python and JavaScript files "
+                  + "run on-device)."
                 : path.equals("/api/context")
                 ? "Project slices run on the desktop build (GhostSlice). "
                   + "Use current-file context on the phone."
@@ -7923,6 +7971,33 @@ public final class IdeServer {
     private String pythonBin() {
         return new File(ctx.getApplicationInfo().nativeLibraryDir,
             "libpythonbin.so").getAbsolutePath();
+    }
+
+    /* v3.36.0: the bundled QuickJS-NG interpreter
+       (python-runtime/assemble_js.py stages usr/bin/qjs
+       as libqjsbin.so plus libqjs.so). It runs scripts as
+       a child process with LD_LIBRARY_PATH pointed at
+       nativeLibraryDir - the same isolation shape as the
+       bundled Python: no GhostNative bridge, no access
+       to the IDE page, stdin closed, 20 s timeout. The
+       engine itself has no network APIs (no fetch, no
+       sockets in std/os), so scripts cannot reach the
+       network; file access is the os module's, running
+       as the app user with the workspace as cwd - the
+       same exposure the Python run already documents. */
+
+    private String qjsBin() {
+        return new File(ctx.getApplicationInfo().nativeLibraryDir,
+            "libqjsbin.so").getAbsolutePath();
+    }
+
+    private Map<String, String> jsEnv() {
+        Map<String, String> env = new HashMap<>();
+        String nl = ctx.getApplicationInfo().nativeLibraryDir;
+        env.put("LD_LIBRARY_PATH", nl);
+        env.put("HOME", ctx.getFilesDir().getAbsolutePath());
+        env.put("TMPDIR", ctx.getCacheDir().getAbsolutePath());
+        return env;
     }
 
     private synchronized boolean ensurePythonHome() {
