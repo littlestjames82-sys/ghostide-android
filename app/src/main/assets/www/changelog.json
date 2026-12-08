@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.46.0",
+   "date": "Dec 8, 2026",
+   "goal": "Plugin gallery (curated, one-tap install/remove)",
+   "summary": "Plugin gallery (Wave 2). Tools -> Plugins opens with a gallery of the bundled plugins, entries parsed from their real manifests; install asks first with the plugin's declared commands and the API capabilities its own code uses, disable/remove unregister cleanly, and broken plugins fail honestly - listed with the real error, parked disabled, never taking the IDE down. Gallery is bundled and offline; no plugins are fetched."
+  },
+  {
    "version": "3.45.0",
    "date": "Dec 8, 2026",
    "goal": "Theme importer (VS Code themes) + font picker",
