@@ -4703,7 +4703,8 @@ var settings = Object.assign(
     agentRepairRounds: 3,
     agentMaxSteps: 50,
     agentStepsChosen: false,
-    lsp: true
+    lsp: true,
+    activityLog: true
   },
   JSON.parse(localStorage.getItem("ghostide-settings") || "{}")
 );
@@ -9489,6 +9490,7 @@ async function saveFile() {
     })
   });
   pairNoteSaved();
+  actRecord("edit", { f: currentFile });
   lspDidSave(currentFile);
   dirty = false;
   tabDirty.set(currentFile, false);
@@ -11386,6 +11388,235 @@ try {
   };
 } catch (e) {
 }
+var ACT_GAP_CAP_MS = 10 * 60 * 1e3;
+var ACT_HEAT_SCALE = [0, 1, 5, 15, 30];
+function actOffsetMin(ts, off) {
+  if (typeof off === "function") return off(ts);
+  if (typeof off === "number") return off;
+  return -new Date(ts).getTimezoneOffset();
+}
+function actDayKey(ts, off) {
+  const d = new Date(ts + actOffsetMin(ts, off) * 6e4);
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getUTCFullYear() + "-" + p(d.getUTCMonth() + 1) + "-" + p(d.getUTCDate());
+}
+function actAddDays(key, n) {
+  const p = key.split("-").map(Number);
+  const d = new Date(Date.UTC(
+    p[0],
+    p[1] - 1,
+    p[2] + n
+  ));
+  const q = (x) => String(x).padStart(2, "0");
+  return d.getUTCFullYear() + "-" + q(d.getUTCMonth() + 1) + "-" + q(d.getUTCDate());
+}
+function actEmptyDay(date) {
+  return {
+    date,
+    edits: 0,
+    runs: 0,
+    tests: 0,
+    testPassed: 0,
+    testFailed: 0,
+    agentRuns: 0,
+    commits: 0,
+    checkpoints: 0,
+    backups: 0,
+    filesTouched: 0,
+    activeMinutes: 0,
+    total: 0
+  };
+}
+function actActiveMinutes(tsList) {
+  if (!tsList || tsList.length < 2) return 0;
+  const ts = [...tsList].sort((a, b) => a - b);
+  let ms = 0;
+  for (let i = 1; i < ts.length; i++)
+    ms += Math.min(
+      ts[i] - ts[i - 1],
+      ACT_GAP_CAP_MS
+    );
+  return Math.round(ms / 6e4 * 10) / 10;
+}
+function actRollupEvents(events, off) {
+  const days = {}, stamps = {}, files = {};
+  for (const e of events || []) {
+    if (!e || typeof e.t !== "number") continue;
+    const key = actDayKey(e.t, off);
+    const d = days[key] || (days[key] = actEmptyDay(key));
+    (stamps[key] = stamps[key] || []).push(e.t);
+    d.total++;
+    if (e.k === "edit") d.edits++;
+    else if (e.k === "run") d.runs++;
+    else if (e.k === "test") {
+      d.tests++;
+      d.testPassed += e.p | 0;
+      d.testFailed += e.q | 0;
+    } else if (e.k === "agent") d.agentRuns++;
+    else if (e.k === "commit") d.commits++;
+    else if (e.k === "checkpoint") d.checkpoints++;
+    else if (e.k === "backup") d.backups++;
+    if (e.f && (e.k === "edit" || e.k === "run"))
+      (files[key] = files[key] || /* @__PURE__ */ new Set()).add(e.f);
+  }
+  for (const key of Object.keys(days)) {
+    days[key].filesTouched = files[key] ? files[key].size : 0;
+    days[key].activeMinutes = actActiveMinutes(stamps[key]);
+  }
+  return days;
+}
+function actMergeDays(stored, fromEvents) {
+  const out = {};
+  for (const k of Object.keys(stored || {}))
+    out[k] = stored[k];
+  for (const k of Object.keys(fromEvents || {}))
+    out[k] = fromEvents[k];
+  return out;
+}
+function actStreakInfo(dayMap, todayKey) {
+  let activeDays = 0, totalActions = 0;
+  let longest = 0, run = 0, prev = null;
+  const keys = Object.keys(dayMap || {}).sort();
+  for (const k of keys) {
+    const total = (dayMap[k] && dayMap[k].total) | 0;
+    if (total <= 0) continue;
+    activeDays++;
+    totalActions += total;
+    run = prev && actAddDays(prev, 1) === k ? run + 1 : 1;
+    if (run > longest) longest = run;
+    prev = k;
+  }
+  let current = 0;
+  let cursor2 = ((dayMap[todayKey] && dayMap[todayKey].total) | 0) > 0 ? todayKey : actAddDays(todayKey, -1);
+  while (((dayMap[cursor2] && dayMap[cursor2].total) | 0) > 0) {
+    current++;
+    cursor2 = actAddDays(cursor2, -1);
+  }
+  return {
+    current,
+    longest,
+    activeDays,
+    totalActions
+  };
+}
+function actHeatLevel(total) {
+  let lvl = 0;
+  for (let i = 0; i < ACT_HEAT_SCALE.length; i++)
+    if ((total | 0) >= ACT_HEAT_SCALE[i]) lvl = i;
+  return lvl;
+}
+function actHeatmap(dayMap, todayKey) {
+  const p = todayKey.split("-").map(Number);
+  const dow = new Date(Date.UTC(
+    p[0],
+    p[1] - 1,
+    p[2]
+  )).getUTCDay();
+  const start = actAddDays(
+    todayKey,
+    -(11 * 7 + dow)
+  );
+  const cells = [];
+  for (let i = 0; i < 84; i++) {
+    const date = actAddDays(start, i);
+    const future = date > todayKey;
+    const total = future ? 0 : (dayMap && dayMap[date] && dayMap[date].total) | 0;
+    cells.push({
+      date,
+      total,
+      level: actHeatLevel(total),
+      future
+    });
+  }
+  return cells;
+}
+function actDigest(events, title) {
+  const evs = [...events || []].sort((a, b) => a.t - b.t);
+  const files = [], seenF = /* @__PURE__ */ new Set();
+  let edits = 0, runs = 0, tests = 0, tPass = 0, tFail = 0, commits = 0, ckpts = 0, bkps = 0;
+  const agents = [];
+  for (const e of evs) {
+    if (e.k === "edit" || e.k === "run") {
+      if (e.k === "edit") edits++;
+      else runs++;
+      if (e.f && !seenF.has(e.f)) {
+        seenF.add(e.f);
+        files.push(e.f);
+      }
+    } else if (e.k === "test") {
+      tests++;
+      tPass += e.p | 0;
+      tFail += e.q | 0;
+    } else if (e.k === "agent") {
+      agents.push(e);
+    } else if (e.k === "commit") commits++;
+    else if (e.k === "checkpoint") ckpts++;
+    else if (e.k === "backup") bkps++;
+  }
+  const sections = [];
+  if (files.length) {
+    const shown = files.slice(0, 30);
+    const lines2 = shown.map((f) => "- " + f);
+    if (files.length > shown.length)
+      lines2.push("- ... and " + (files.length - shown.length) + " more");
+    sections.push({ title: "Files touched (" + files.length + ")", lines: lines2 });
+  }
+  if (edits) sections.push({
+    title: "Edits",
+    lines: [edits + " file save(s)"]
+  });
+  if (runs) sections.push({
+    title: "Runs",
+    lines: [runs + " file run(s)"]
+  });
+  if (tests) sections.push({
+    title: "Tests",
+    lines: [tests + " test run(s): " + tPass + " passed, " + tFail + " failed"]
+  });
+  if (agents.length) sections.push({
+    title: "Agent runs (" + agents.length + ")",
+    lines: agents.map((e) => "- " + (e.mode === "plan" ? "Plan: " : "") + String(e.task || "(untitled task)").slice(0, 120) + " - " + (e.outcome || "finished"))
+  });
+  if (commits) sections.push({
+    title: "Commits",
+    lines: [commits + " commit(s)"]
+  });
+  if (ckpts) sections.push({
+    title: "Checkpoints",
+    lines: [ckpts + " tree checkpoint(s) taken"]
+  });
+  if (bkps) sections.push({
+    title: "Backups",
+    lines: [bkps + " encrypted backup(s) made"]
+  });
+  const lines = ["# " + title, ""];
+  if (!sections.length)
+    lines.push("No recorded activity.");
+  for (const s of sections)
+    lines.push("## " + s.title, ...s.lines, "");
+  return {
+    title,
+    sections,
+    text: lines.join("\n").trimEnd() + "\n"
+  };
+}
+try {
+  window.__ghostActivity = {
+    ACT_GAP_CAP_MS,
+    ACT_HEAT_SCALE,
+    actDayKey,
+    actAddDays,
+    actEmptyDay,
+    actActiveMinutes,
+    actRollupEvents,
+    actMergeDays,
+    actStreakInfo,
+    actHeatLevel,
+    actHeatmap,
+    actDigest
+  };
+} catch (e) {
+}
 function isNearBottom(st, ch, sh, thr) {
   return sh - (st + ch) <= (thr || 80);
 }
@@ -12408,6 +12639,7 @@ $("runBtn").onclick = async () => {
     code: d.code,
     text: (d.stderr || "") + (d.stdout || "")
   });
+  actRecord("run", { f: currentFile });
   const runContent = view.state.doc.toString();
   if (d.code !== 0) {
     const banner = emBannerFor(
@@ -13446,6 +13678,7 @@ $("commitBtn").onclick = async () => {
     alert(d.error);
     return;
   }
+  actRecord("commit", {});
   $("commitMsg").value = "";
   addMsg("SYSTEM", "Committed: " + d.output);
   refreshGit();
@@ -18148,6 +18381,7 @@ var I18N = {
   toolRelease: { en: "Release wizard", es: "Asistente de publicaci\xF3n" },
   toolShipCheck: { en: "Ship check", es: "Comprobaci\xF3n de publicaci\xF3n" },
   toolHealth: { en: "Code health", es: "Salud del c\xF3digo" },
+  toolStreaks: { en: "\u{1F525} Streaks & digest", es: "\u{1F525} Racha y resumen" },
   toolUtils: { en: "Dev utilities", es: "Utilidades de desarrollo" },
   toolBackup: { en: "Encrypted backup", es: "Copia de seguridad cifrada" },
   toolApi: { en: "API client", es: "Cliente API" },
@@ -19763,6 +19997,20 @@ $("setAutoScroll").onchange = (e) => {
   settings.autoScroll = e.target.checked;
   saveSettings();
 };
+$("setActivity").checked = settings.activityLog !== false;
+$("setActivity").onchange = (e) => {
+  settings.activityLog = e.target.checked;
+  saveSettings();
+};
+var setActivityClearEl = $("setActivityClear");
+if (setActivityClearEl) {
+  setActivityClearEl.onclick = () => {
+    if (!confirm("Clear all recorded activity history (streaks and digests)? This cannot be undone."))
+      return;
+    actClearHistory();
+    alert("Activity history cleared.");
+  };
+}
 var sentList = [];
 try {
   sentList = JSON.parse(
@@ -21640,6 +21888,7 @@ var COMMANDS = [
   { title: "Release wizard", run: () => $("toolRelease").click() },
   { title: "Ship check", run: () => $("toolShipCheck").click() },
   { title: "Code health", run: () => $("toolHealth").click() },
+  { title: "Streaks & digest", run: () => $("toolStreaks").click() },
   { title: "Tree checkpoints", run: () => $("toolTreeCkpts").click() },
   { title: "Dev utilities", run: () => $("toolUtils").click() },
   { title: "Review changes (pre-commit)", run: () => $("gitReview").click() },
@@ -23038,8 +23287,10 @@ async function takeTreeCheckpoint(runId, task) {
         label: ""
       }
     );
-    if (d && d.ok && d.checkpoint)
+    if (d && d.ok && d.checkpoint) {
+      actRecord("checkpoint", {});
       return { id: d.checkpoint.id };
+    }
     if (d && d.skipped)
       return {
         skipped: d.skipped,
@@ -23269,6 +23520,11 @@ window.__ghostTasks = {
 function postRunRecord(fields) {
   try {
     const rec = buildRunRecord(fields);
+    actRecord("agent", {
+      task: rec.task,
+      outcome: rec.outcome,
+      mode: rec.mode
+    });
     postJson("/api/agent-runs", rec).catch(() => {
     });
     const task = buildTaskRecordFromRun(rec, {
@@ -26884,6 +27140,10 @@ function noteTestRun(d) {
     );
   } catch (e) {
   }
+  actRecord("test", {
+    p: d.passed | 0,
+    q: d.failed | 0
+  });
   const chip = $("testChip");
   if (!chip) return;
   if (d.failed) {
@@ -33539,6 +33799,207 @@ async function hsCopyReport(res) {
   }
 }
 $("toolHealth").onclick = openHealthScan;
+var ACT_EVENTS_KEY = "ghostide.activity.events";
+var ACT_DAYS_KEY = "ghostide.activity.days";
+var ACT_BOOT_KEY = "ghostide.activity.boot";
+var ACT_KEEP_EVENT_DAYS = 14;
+var actSessionId = 0;
+var actPrevSessionId = 0;
+try {
+  const boot = JSON.parse(
+    localStorage.getItem(ACT_BOOT_KEY) || "null"
+  ) || {};
+  actPrevSessionId = boot.current | 0;
+  actSessionId = Date.now();
+  localStorage.setItem(ACT_BOOT_KEY, JSON.stringify(
+    {
+      current: actSessionId,
+      previous: actPrevSessionId
+    }
+  ));
+} catch (e) {
+  actSessionId = Date.now();
+}
+function actLoadEvents() {
+  try {
+    const v = JSON.parse(
+      localStorage.getItem(ACT_EVENTS_KEY) || "[]"
+    );
+    return Array.isArray(v) ? v : [];
+  } catch (e) {
+    return [];
+  }
+}
+function actSaveEvents(evs) {
+  try {
+    localStorage.setItem(
+      ACT_EVENTS_KEY,
+      JSON.stringify(evs)
+    );
+  } catch (e) {
+  }
+}
+function actLoadDays() {
+  try {
+    const v = JSON.parse(
+      localStorage.getItem(ACT_DAYS_KEY) || "{}"
+    );
+    return v && typeof v === "object" ? v : {};
+  } catch (e) {
+    return {};
+  }
+}
+function actFoldOldEvents() {
+  const evs = actLoadEvents();
+  if (!evs.length) return;
+  const cutoff = actAddDays(
+    actDayKey(Date.now()),
+    -ACT_KEEP_EVENT_DAYS
+  );
+  const old = evs.filter(
+    (e) => actDayKey(e.t) < cutoff
+  );
+  if (!old.length) return;
+  const days = actLoadDays();
+  const rolled = actRollupEvents(old);
+  for (const k of Object.keys(rolled))
+    if (!days[k]) days[k] = rolled[k];
+  try {
+    localStorage.setItem(
+      ACT_DAYS_KEY,
+      JSON.stringify(days)
+    );
+  } catch (e) {
+  }
+  actSaveEvents(evs.filter(
+    (e) => actDayKey(e.t) >= cutoff
+  ));
+}
+function actRecord(kind, detail) {
+  if (settings.activityLog === false) return;
+  try {
+    const e = Object.assign(
+      { t: Date.now(), k: kind, s: actSessionId },
+      detail || {}
+    );
+    const evs = actLoadEvents();
+    evs.push(e);
+    actSaveEvents(evs);
+  } catch (err) {
+  }
+}
+function actDayMap() {
+  actFoldOldEvents();
+  return actMergeDays(
+    actLoadDays(),
+    actRollupEvents(actLoadEvents())
+  );
+}
+function actClearHistory() {
+  try {
+    localStorage.removeItem(ACT_EVENTS_KEY);
+    localStorage.removeItem(ACT_DAYS_KEY);
+  } catch (e) {
+  }
+}
+async function actCopyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    if (btn) btn.textContent = "Copied \u2713";
+  } catch (e) {
+    if (btn) btn.textContent = "Copy failed - the text is shown above";
+  }
+}
+async function openStreaks() {
+  hideTools();
+  $("todoTitle").textContent = "\u{1F525} Streaks & digest";
+  const box = $("todoResults");
+  while (box.firstChild) box.removeChild(box.firstChild);
+  $("todoPanel").classList.remove("hidden");
+  const div = (text, cls) => {
+    const el = document.createElement("div");
+    if (cls) el.className = cls;
+    el.textContent = text;
+    box.appendChild(el);
+    return el;
+  };
+  if (settings.activityLog === false) {
+    div("Activity recording is OFF (Settings \u2192 Record activity for streaks & digest). Nothing new is being recorded. What is shown below is only what was kept from before it was turned off.", "dim");
+  }
+  div("Counted from the saves, runs, test runs, agent runs, commits, checkpoints and backups this app records on this device. Activity never leaves the device and is never stored inside a project.", "dim");
+  const days = actDayMap();
+  const todayKey = actDayKey(Date.now());
+  const info = actStreakInfo(days, todayKey);
+  div("Current streak: " + info.current + " day(s) \xB7 Longest streak: " + info.longest + " day(s) \xB7 Active days: " + info.activeDays + " \xB7 Total recorded actions: " + info.totalActions);
+  const today = days[todayKey] || actEmptyDay(todayKey);
+  div("Today: " + today.total + " action(s) \xB7 active time (estimate): " + today.activeMinutes + " min. Active time adds the gaps between your actions, capped at 10 minutes per gap - an estimate, not a timer.", "dim");
+  const tot = actEmptyDay("totals");
+  for (const k of Object.keys(days)) {
+    const d = days[k];
+    tot.edits += d.edits;
+    tot.runs += d.runs;
+    tot.tests += d.tests;
+    tot.agentRuns += d.agentRuns;
+    tot.commits += d.commits;
+    tot.checkpoints += d.checkpoints;
+    tot.backups += d.backups;
+  }
+  div("All time: " + tot.edits + " save(s) \xB7 " + tot.runs + " run(s) \xB7 " + tot.tests + " test run(s) \xB7 " + tot.agentRuns + " agent run(s) \xB7 " + tot.commits + " commit(s) \xB7 " + tot.checkpoints + " checkpoint(s) \xB7 " + tot.backups + " backup(s)", "dim");
+  div("Last 12 weeks - intensity scale: 0 \xB7 1-4 \xB7 5-14 \xB7 15-29 \xB7 30+ actions in a day:", "dim");
+  const heat = document.createElement("div");
+  heat.className = "actHeat";
+  for (const cell of actHeatmap(days, todayKey)) {
+    const c = document.createElement("div");
+    c.className = "actCell actH" + cell.level + (cell.future ? " actFuture" : "");
+    c.title = cell.future ? cell.date : cell.date + ": " + cell.total + " action(s)";
+    heat.appendChild(c);
+  }
+  box.appendChild(heat);
+  const evs = actLoadEvents();
+  const mkDigest = (label, list) => {
+    const d = actDigest(list, label);
+    const head = document.createElement("div");
+    head.className = "findRow";
+    head.textContent = label;
+    box.appendChild(head);
+    const pre = document.createElement("pre");
+    pre.className = "actDigest";
+    pre.textContent = d.text;
+    box.appendChild(pre);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "Copy digest as text";
+    btn.onclick = () => actCopyText(d.text, btn);
+    box.appendChild(btn);
+  };
+  const prev = evs.filter(
+    (e) => e.s === actPrevSessionId
+  );
+  if (actPrevSessionId && prev.length) {
+    mkDigest(
+      "Previous session - " + new Date(actPrevSessionId).toLocaleString(),
+      prev
+    );
+  } else {
+    div("No previous-session digest yet: it is built at the next launch from what this session records.", "dim");
+  }
+  mkDigest(
+    "Today so far - " + todayKey,
+    evs.filter(
+      (e) => actDayKey(e.t) === todayKey
+    )
+  );
+  const clearBtn = document.createElement("button");
+  clearBtn.type = "button";
+  clearBtn.textContent = "Clear activity history";
+  clearBtn.onclick = () => {
+    if (!confirm("Clear all recorded activity history (streaks and digests)? This cannot be undone.")) return;
+    actClearHistory();
+    openStreaks();
+  };
+  box.appendChild(clearBtn);
+}
+$("toolStreaks").onclick = openStreaks;
 async function openBackup() {
   hideTools();
   $("todoTitle").textContent = "Encrypted backup";
@@ -33572,6 +34033,7 @@ async function openBackup() {
       alert(d.error);
       return;
     }
+    actRecord("backup", { f: d.path || "" });
     addMsg("SYSTEM", "\u{1F510} Backup created: " + d.path + " (" + d.files + " files, " + Math.round(d.size / 1024) + " KB). Move it off this device to finish the job.");
     openBackup();
   };

@@ -577,6 +577,7 @@ setTimeout(function () {
     <button id="toolRelease">Release wizard</button>
     <button id="toolShipCheck">Ship check</button>
     <button id="toolHealth">Code health</button>
+    <button id="toolStreaks">🔥 Streaks & digest</button>
     <button id="toolUtils">Dev utilities</button>
     <button id="toolBackup">Encrypted backup</button>
     <button id="toolApi">API client</button>
@@ -1111,6 +1112,8 @@ setTimeout(function () {
   <label><input type="checkbox" id="setRepoMap"> Include repo map in chat (Ghost sees the whole project shape)</label>
   <label><input type="checkbox" id="setPing"> Completion ping when a long answer finishes</label>
   <label><input type="checkbox" id="setBgAlerts"> Notify when runs and downloads finish in the background (Android)</label>
+  <label><input type="checkbox" id="setActivity"> Record activity for streaks &amp; session digest (kept on this device only, never inside a project)</label>
+  <label><button id="setActivityClear" type="button">Clear activity history</button></label>
   <div id="bgAlertsPermRow" class="hidden">
     <span>Android notifications are off for GhostIDE, so background alerts can't be shown.</span>
     <button id="bgAlertsPermBtn" type="button">Open Android notification settings</button>

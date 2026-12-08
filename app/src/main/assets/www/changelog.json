@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.56.0",
+   "date": "Dec 8, 2026",
+   "goal": "Coding streaks + session digest",
+   "summary": "Coding streaks + session digest (Wave 3, closing build). A new @@ACTIVITY@@ pure block (window.__ghostActivity) + glue renders a \"Streaks & digest\" panel in the shared todoPanel (the ship-check / code-health arrangement "
+  },
+  {
    "version": "3.55.0",
    "date": "Dec 8, 2026",
    "goal": "Scheduled encrypted backups",
