@@ -144,6 +144,19 @@ main { flex: 1; display: flex; min-height: 0; }
 @media (max-width: 900px) {
   #editorRow { flex-direction: column; }
   #splitCol { border-left: none; border-top: 1px solid var(--line); }
+  /* v3.30.0 UX pass: stacked split panes keep a usable
+     minimum height each - flex:1 with min-height:0 let
+     either pane be squeezed to a sliver when the run /
+     terminal panes stacked into the same column. */
+  #editor, #splitCol { min-height: 140px; }
+}
+/* v3.30.0 UX pass: side-by-side split (the default row
+   direction, i.e. landscape / wide viewports - the
+   max-width:900px block above stacks the panes in
+   portrait) keeps a usable minimum width per pane. */
+#editor, #splitCol { min-width: 0; }
+@media (min-width: 901px) {
+  #editor, #splitCol { min-width: 180px; }
 }
 #quickPanel {
   position: fixed; z-index: 80; top: 56px; left: 50%;
@@ -1242,6 +1255,21 @@ input:focus, select:focus, textarea:focus {
   .taskRow { min-height: 40px; }
   .gitRow button, .hunkHead button,
   .conflictRow button { min-height: 40px; }
+  /* v3.30.0 UX pass: the measured stragglers join the
+     same touch pass. The banner buttons (update +
+     trust) and the status-bar chips rode the generic
+     button rule (~29px), and the split-head buttons
+     were the smallest targets in the chrome (2px
+     vertical padding, ~20px). Phone widths only, like
+     everything in this block. */
+  #updateBanner button, #trustBanner button,
+  #statusBar button, .split-head button {
+    min-height: 40px;
+  }
+  .split-head button {
+    min-width: 40px; display: inline-flex;
+    align-items: center; justify-content: center;
+  }
 }
 
 /* ---------- Mobile Cycle 2 (M4): conflict cards ----
@@ -1297,4 +1325,29 @@ input:focus, select:focus, textarea:focus {
 #chatMic.listening {
   background: var(--ghost-accent); color: #fff;
   border-color: var(--ghost-accent);
+}
+
+/* ---------- v3.30.0 UX pass: compact chrome ----------
+   A phone in landscape is ~360-430px tall: at that
+   height the full-size header, tab bar and status bar
+   eat a third of the screen before the editor gets a
+   pixel. This block is keyed to HEIGHT only (max-height
+   500px), so it fires for landscape phones and short
+   windows and never for a normal portrait phone or a
+   desktop window: the chrome slims - header padding and
+   brand size down, the tagline hidden, tab bar and
+   status bar tightened, split-head tightened - while
+   every control stays present and tappable (the phone
+   touch minimums above are width-keyed and still
+   apply). */
+@media (max-height: 500px) {
+  header { padding: 3px 10px; gap: 8px; }
+  .brand { font-size: 14px; }
+  header .tag { display: none; }
+  header button { padding: 3px 9px; }
+  #tabBar { padding: 2px 6px 0; }
+  .tab { padding: 2px 8px; }
+  #statusBar { padding: 1px 12px; font-size: 11px; }
+  .split-head { padding: 1px 8px; }
+  #sheetGrip { display: none; }
 }

@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.30.0",
+   "date": "Dec 7, 2026",
+   "goal": "Android UX pass: keyboard, landscape, touch",
+   "summary": "Both trains bumped together per check_versions.py: 3.29.0 -> 3.30.0, Android versionCode 228 -> 229; the five Python health-version pins moved to 3.30.0, the cycle1 update-feed fixture moved ahead one train to 3.31.0, an"
+  },
+  {
    "version": "3.29.0",
    "date": "Dec 7, 2026",
    "goal": "In-app update download + verified install",

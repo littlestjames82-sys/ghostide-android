@@ -33121,6 +33121,33 @@
     };
   } catch (e) {
   }
+  var UX_PHONE_MAX_WIDTH = 900;
+  var UX_KEYBOARD_MIN_DROP = 80;
+  function uxIsPhoneWidth(w) {
+    return typeof w === "number" && w <= UX_PHONE_MAX_WIDTH;
+  }
+  function uxKeyboardDrop(prevH, nowH) {
+    if (typeof prevH !== "number" || typeof nowH !== "number")
+      return 0;
+    return Math.max(0, prevH - nowH);
+  }
+  function uxKeyboardOpened(prevH, nowH) {
+    return uxKeyboardDrop(prevH, nowH) >= UX_KEYBOARD_MIN_DROP;
+  }
+  function uxScrollMarginsFor(w) {
+    return uxIsPhoneWidth(w) ? { bottom: 88, top: 16 } : null;
+  }
+  try {
+    window.__ghostUxPass = {
+      UX_PHONE_MAX_WIDTH,
+      UX_KEYBOARD_MIN_DROP,
+      uxIsPhoneWidth,
+      uxKeyboardDrop,
+      uxKeyboardOpened,
+      uxScrollMarginsFor
+    };
+  } catch (e) {
+  }
   function currentDocIsLarge() {
     try {
       return !!(view && view.state && isLargeFileSize(view.state.doc.length));
@@ -33179,6 +33206,14 @@
       bpVersion,
       bpGutter,
       ghostField,
+      /* v3.30.0 UX pass: scroll margins come from the
+         UXPASS pure block (defined above, before this view
+         exists - no TDZ risk). The facet callback runs at
+         scroll time, so it reads the CURRENT width: phone
+         widths get a bottom margin that keeps the cursor
+         line off the keyboard edge; desktop gets null
+         (CodeMirror defaults, unchanged). */
+      EditorView.scrollMargins.of(() => uxScrollMarginsFor(window.innerWidth)),
       keymap.of([indentWithTab]),
       Prec.high(keymap.of([
         { key: "Tab", run: acceptGhost },
@@ -38359,6 +38394,9 @@
          and would otherwise silently miss the cycle. */
       diagComp.of(large ? [] : diagExt()),
       foldComp.of(large ? codeFolding() : foldExt()),
+      /* v3.30.0 UX pass: same scroll margins as the main
+         pane (see baseExtensions). */
+      EditorView.scrollMargins.of(() => uxScrollMarginsFor(window.innerWidth)),
       keymap.of(foldKeymap),
       langFor(path || ""),
       keymap.of([
@@ -51406,6 +51444,41 @@
       $("chat").style.width = "";
     }
   });
+  var uxViewportPrevH = null;
+  function uxKeepCursorVisible() {
+    try {
+      if (!view || !view.hasFocus) return;
+      view.dispatch({
+        selection: { anchor: view.state.selection.main.head },
+        scrollIntoView: true
+      });
+    } catch (e) {
+    }
+  }
+  function uxKeepComposerVisible() {
+    try {
+      const ta = $("chatText");
+      if (!ta || document.activeElement !== ta) return;
+      ta.scrollIntoView({ block: "nearest" });
+    } catch (e) {
+    }
+  }
+  function uxOnViewportResize() {
+    const vv = window.visualViewport;
+    const h = vv ? vv.height : window.innerHeight;
+    const opened = uxKeyboardOpened(uxViewportPrevH, h);
+    uxViewportPrevH = h;
+    if (!opened) return;
+    if (!uxIsPhoneWidth(window.innerWidth)) return;
+    uxKeepCursorVisible();
+    uxKeepComposerVisible();
+  }
+  if (window.visualViewport)
+    window.visualViewport.addEventListener(
+      "resize",
+      uxOnViewportResize
+    );
+  window.addEventListener("resize", uxOnViewportResize);
   var kbSeen = false;
   document.addEventListener("keydown", (e) => {
     if (kbSeen) return;
