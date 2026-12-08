@@ -121,6 +121,9 @@ setTimeout(function () {
         <button id="gitAiMsg" disabled title="Let Ghost write the commit message from the diff (desktop git)">✨ AI</button>
       </div>
       <div id="gitLog" class="dim"></div>
+      <div class="ghBtns">
+        <button id="gitTimeline">🕰 Project timeline</button>
+      </div>
       <div id="gitScopeLine" class="dim"></div>
       <div class="git-remote">
         <div class="dim">Worktrees</div>
@@ -570,6 +573,7 @@ setTimeout(function () {
     <button id="toolStats">Project stats</button>
     <button id="toolSlice">Save slice as file</button>
     <button id="toolHistory">Local history</button>
+    <button id="toolTimeMachine">🕰 Time machine (git history)</button>
     <button id="toolTreeCkpts">🌳 Tree checkpoints</button>
     <button id="toolRepoMap">Repo map</button>
     <button id="toolTests">Test runner</button>
@@ -1067,6 +1071,29 @@ setTimeout(function () {
   <textarea id="conflictResult" aria-label="Resolved file contents" rows="12" spellcheck="false"></textarea>
   <div id="conflictCount" class="dim"></div>
   <div id="conflictMsg" class="dim"></div>
+</div>
+<div id="tmPanel" class="hidden">
+  <div class="run-head"><span id="tmTitle">🕰 Time machine</span>
+    <span><button id="tmClose" aria-label="Close time machine">✕</button></span></div>
+  <div id="tmNote" class="dim"></div>
+  <div id="tmMeta" class="dim"></div>
+  <div class="tmStepRow">
+    <button id="tmPrev" aria-label="Step to a newer revision">◀ Newer</button>
+    <input id="tmRange" type="range" min="0" max="0" value="0" step="1" aria-label="Revision timeline">
+    <button id="tmNext" aria-label="Step to an older revision">Older ▶</button>
+    <span id="tmCount" class="dim"></span>
+  </div>
+  <pre id="tmContent"></pre>
+  <div id="tmFiles"></div>
+  <div class="tmBtns">
+    <button id="tmDiffCur">Diff vs current</button>
+    <button id="tmDiffPrev">Diff vs previous revision</button>
+    <button id="tmRestore">Restore this version</button>
+    <button id="tmBlameBtn">Blame (at HEAD)</button>
+    <button id="tmHistoryBtn">Local history instead</button>
+  </div>
+  <div id="tmBlame" class="hidden"></div>
+  <div id="tmMsg" class="dim"></div>
 </div>
 <div id="settingsPanel" class="hidden">
   <h3>Settings</h3>

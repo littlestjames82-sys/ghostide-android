@@ -13374,6 +13374,451 @@ window.__ghostMergeViz = {
   sideText: mvSideText,
   gate: mvGate
 };
+var TM_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec"
+];
+function tmCivil(days) {
+  const z = days + 719468;
+  const era = Math.floor(z / 146097);
+  const doe = z - era * 146097;
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  const y = yoe + era * 400;
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doy + 2) / 153);
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  const m = mp + (mp < 10 ? 3 : -9);
+  return { y: m <= 2 ? y + 1 : y, m, d };
+}
+function tmFmtDate(epochSec, offsetMin) {
+  const t = (Number(epochSec) || 0) + (Number(offsetMin) || 0) * 60;
+  const c = tmCivil(Math.floor(t / 86400));
+  return TM_MONTHS[c.m - 1] + " " + c.d + ", " + c.y;
+}
+function tmShortHash(hash2) {
+  return String(hash2 || "").slice(0, 7);
+}
+function tmClampIdx(i, n) {
+  if (!n || n <= 0) return 0;
+  i = Math.floor(Number(i) || 0);
+  if (i < 0) return 0;
+  if (i > n - 1) return n - 1;
+  return i;
+}
+function tmStepIdx(i, delta, n) {
+  return tmClampIdx((Number(i) || 0) + (Number(delta) || 0), n);
+}
+function tmCountLabel(idx, total) {
+  if (!total) return "0 of 0";
+  return tmClampIdx(idx, total) + 1 + " of " + total;
+}
+function tmGroupBlame(lines) {
+  const runs = [];
+  for (const e of lines || []) {
+    const key = e.hash ? "h:" + e.hash : "a:" + (e.author || "") + "@" + (e.time || 0);
+    const last = runs[runs.length - 1];
+    if (last && last.key === key && e.line === last.to + 1) {
+      last.to = e.line;
+      last.count++;
+    } else {
+      runs.push({
+        key,
+        from: e.line,
+        to: e.line,
+        author: e.author || "",
+        time: e.time || 0,
+        hash: e.hash || "",
+        count: 1
+      });
+    }
+  }
+  return runs;
+}
+function tmDiffSummary(diff) {
+  let additions = 0, deletions = 0, hunks = 0;
+  for (const ln of String(diff || "").split("\n")) {
+    if (ln.startsWith("@@")) hunks++;
+    else if (ln.startsWith("+") && !ln.startsWith("+++")) additions++;
+    else if (ln.startsWith("-") && !ln.startsWith("---")) deletions++;
+  }
+  return {
+    additions,
+    deletions,
+    hunks
+  };
+}
+function tmRestoreConfirm(path, commit, dirtyNote) {
+  let s = "Restore " + path + " to the version from commit " + tmShortHash(commit.hash) + " (" + (commit.subject || "no message") + ")?\n\nThis writes that version as a new edit and saves it through the normal save path. Your current on-disk content is kept in Local History first, so the restore can be undone there.\n\nIt does NOT rewrite git history, does NOT check anything out, and does NOT commit - git will show the file as an ordinary uncommitted change.";
+  if (dirtyNote) s += "\n\n" + dirtyNote;
+  return s;
+}
+window.__ghostTimeMachine = {
+  civil: tmCivil,
+  fmtDate: tmFmtDate,
+  shortHash: tmShortHash,
+  clampIdx: tmClampIdx,
+  stepIdx: tmStepIdx,
+  countLabel: tmCountLabel,
+  groupBlame: tmGroupBlame,
+  diffSummary: tmDiffSummary,
+  restoreConfirm: tmRestoreConfirm
+};
+var tmState = {
+  mode: "file",
+  path: null,
+  commits: [],
+  idx: 0,
+  cache: {},
+  namesCache: {},
+  blameFor: null
+};
+function tmOffsetMin() {
+  return -(/* @__PURE__ */ new Date()).getTimezoneOffset();
+}
+function tmCur() {
+  return tmState.commits[tmState.idx] || null;
+}
+async function openTimeMachine(path) {
+  if (sshRefuse()) return;
+  if (!path) {
+    alert("Open a file first.");
+    return;
+  }
+  tmState.mode = "file";
+  tmState.path = path;
+  tmState.commits = [];
+  tmState.idx = 0;
+  tmState.blameFor = null;
+  $("tmPanel").classList.remove("hidden");
+  $("tmTitle").textContent = "\u{1F570} Time machine: " + path;
+  $("tmNote").textContent = "Git history for this file (renames followed where git can follow them; history may end at a rename git cannot follow). Uncommitted work lives in Local History instead.";
+  $("tmMsg").textContent = "";
+  $("tmBlame").classList.add("hidden");
+  $("tmFiles").textContent = "";
+  await tmLoadFileLog(null);
+}
+async function openRepoTimeline() {
+  if (sshRefuse()) return;
+  tmState.mode = "repo";
+  tmState.path = null;
+  tmState.commits = [];
+  tmState.idx = 0;
+  tmState.blameFor = null;
+  $("tmPanel").classList.remove("hidden");
+  $("tmTitle").textContent = "\u{1F570} Project timeline";
+  $("tmNote").textContent = "Every commit in this repository, newest first. Step to a commit to see the files it changed; tap a file to open its own time machine at that revision.";
+  $("tmMsg").textContent = "";
+  $("tmBlame").classList.add("hidden");
+  $("tmContent").textContent = "";
+  try {
+    const st = await (await fetch("/api/git/status")).json();
+    if (!st.repo) {
+      tmEmptyState("This workspace is not a git repository, so there is no project history to travel.");
+      return;
+    }
+    const d = await (await fetch("/api/git/log?full=1")).json();
+    tmState.commits = d.commits || [];
+    if (!tmState.commits.length) {
+      tmEmptyState("This repository has no commits yet, so there is no history to travel.");
+      return;
+    }
+    tmState.idx = 0;
+    await tmRender();
+  } catch (e) {
+    tmEmptyState("Could not reach the server.");
+  }
+}
+function tmEmptyState(msg) {
+  $("tmMeta").textContent = msg;
+  $("tmContent").textContent = "";
+  $("tmFiles").textContent = "";
+  $("tmCount").textContent = "0 of 0";
+  $("tmRange").max = 0;
+  $("tmRange").value = 0;
+  $("tmDiffCur").disabled = true;
+  $("tmDiffPrev").disabled = true;
+  $("tmRestore").disabled = true;
+  $("tmBlameBtn").disabled = true;
+}
+async function tmLoadFileLog(atHash) {
+  const path = tmState.path;
+  try {
+    const st = await (await fetch("/api/git/status")).json();
+    if (!st.repo) {
+      tmEmptyState("This workspace is not a git repository, so this file has no git history. Local History (below) keeps snapshots of your saves - that is the right tool here.");
+      return;
+    }
+    const d = await (await fetch("/api/git/log?path=" + encodeURIComponent(path))).json();
+    tmState.commits = d.commits || [];
+    if (!tmState.commits.length) {
+      tmEmptyState("No git history for " + path + " yet - the file is not tracked by git, or has never been committed. Local History (below) is the right tool for uncommitted work.");
+      return;
+    }
+    tmState.idx = 0;
+    if (atHash) {
+      const k = tmState.commits.findIndex(
+        (c) => c.hash === atHash
+      );
+      if (k >= 0) tmState.idx = k;
+    }
+    await tmRender();
+  } catch (e) {
+    tmEmptyState("Could not reach the server.");
+  }
+}
+async function tmRender() {
+  const c = tmCur();
+  if (!c) return;
+  const n = tmState.commits.length;
+  tmState.idx = tmClampIdx(tmState.idx, n);
+  const cc = tmCur();
+  $("tmRange").max = n - 1;
+  $("tmRange").value = tmState.idx;
+  $("tmCount").textContent = tmCountLabel(
+    tmState.idx,
+    n
+  );
+  $("tmPrev").disabled = tmState.idx <= 0;
+  $("tmNext").disabled = tmState.idx >= n - 1;
+  $("tmMeta").textContent = tmFmtDate(cc.date, tmOffsetMin()) + "  \xB7  " + (cc.author || "unknown author") + "  \xB7  " + tmShortHash(cc.hash) + "\n" + (cc.subject || "") + (tmState.mode === "file" && cc.path && cc.path !== tmState.path ? "\n(as " + cc.path + " in this revision)" : "");
+  $("tmMsg").textContent = "";
+  if (tmState.mode === "repo") {
+    $("tmContent").textContent = "";
+    $("tmDiffCur").disabled = true;
+    $("tmDiffPrev").disabled = true;
+    $("tmRestore").disabled = true;
+    $("tmBlameBtn").disabled = true;
+    await tmRenderNames(cc);
+    return;
+  }
+  $("tmFiles").textContent = "";
+  $("tmDiffCur").disabled = false;
+  $("tmDiffPrev").disabled = tmState.idx >= n - 1;
+  $("tmBlameBtn").disabled = false;
+  await tmRenderContent(cc);
+}
+async function tmRenderContent(c) {
+  const path = tmState.path;
+  const key = path + "@" + c.hash;
+  let entry = tmState.cache[key];
+  if (!entry) {
+    $("tmContent").textContent = "Loading\u2026";
+    const revPath = c.path || path;
+    try {
+      const d = await (await fetch("/api/git/show?hash=" + encodeURIComponent(c.hash) + "&path=" + encodeURIComponent(revPath))).json();
+      entry = d.error ? { error: d.error } : d;
+    } catch (e) {
+      entry = { error: "Could not reach the server." };
+    }
+    tmState.cache[key] = entry;
+  }
+  if (tmCur() !== c) return;
+  if (entry.error) {
+    $("tmContent").textContent = "This file does not exist at this revision - it may have been deleted or renamed there.";
+    $("tmRestore").disabled = true;
+    return;
+  }
+  if (entry.binary) {
+    $("tmContent").textContent = "Binary content at this revision - " + entry.size + " bytes. The time machine previews text only, and Restore is not offered for binary revisions.";
+    $("tmRestore").disabled = true;
+    return;
+  }
+  $("tmContent").textContent = entry.content || "";
+  $("tmRestore").disabled = !!entry.truncated;
+  if (entry.truncated) {
+    $("tmMsg").textContent = "Preview truncated at 2 MB; Restore is disabled for a truncated preview so a partial copy is never written.";
+  }
+}
+async function tmRenderNames(c) {
+  const box = $("tmFiles");
+  box.textContent = "";
+  let files = tmState.namesCache[c.hash];
+  if (!files) {
+    const head2 = document.createElement("div");
+    head2.className = "dim";
+    head2.textContent = "Loading changed files\u2026";
+    box.appendChild(head2);
+    try {
+      const d = await (await fetch("/api/git/show?hash=" + encodeURIComponent(c.hash) + "&names=1")).json();
+      files = d.files || [];
+    } catch (e) {
+      files = [];
+    }
+    tmState.namesCache[c.hash] = files;
+    box.textContent = "";
+  }
+  if (tmCur() !== c) return;
+  const head = document.createElement("div");
+  head.className = "dim";
+  head.textContent = files.length ? "Files changed in this commit (tap to open the file's time machine here):" : "No file changes recorded for this commit.";
+  box.appendChild(head);
+  for (const f of files) {
+    const row = document.createElement("div");
+    row.className = "findRow";
+    row.textContent = f.status + "  " + f.path + (f.oldPath ? "  (was " + f.oldPath + ")" : "");
+    row.onclick = () => {
+      tmState.mode = "file";
+      tmState.path = f.path;
+      tmState.blameFor = null;
+      $("tmTitle").textContent = "\u{1F570} Time machine: " + f.path;
+      $("tmNote").textContent = "Git history for this file (renames followed where git can follow them; history may end at a rename git cannot follow). Uncommitted work lives in Local History instead.";
+      $("tmBlame").classList.add("hidden");
+      tmLoadFileLog(c.hash);
+    };
+    box.appendChild(row);
+  }
+}
+async function tmStep(delta) {
+  const ni = tmStepIdx(
+    tmState.idx,
+    delta,
+    tmState.commits.length
+  );
+  if (ni === tmState.idx) return;
+  tmState.idx = ni;
+  await tmRender();
+}
+function tmShowDiffPanel(title, diffText) {
+  pendingRefactor = null;
+  $("diffApply").classList.add("hidden");
+  $("diffDiscard").classList.add("hidden");
+  $("diffTitle").textContent = title;
+  $("diffOut").textContent = diffText || "(no differences)";
+  $("diffHunks").textContent = "";
+  $("diffPanel").classList.remove("hidden");
+}
+async function tmDoDiff(kind) {
+  const c = tmCur();
+  if (!c || tmState.mode !== "file") return;
+  const path = tmState.path;
+  let url, title;
+  if (kind === "prev") {
+    const prev = tmState.commits[tmState.idx + 1];
+    if (!prev) return;
+    const pFrom = prev.path || path;
+    const pTo = c.path || path;
+    url = "/api/git/diff?path=" + encodeURIComponent(pFrom) + "&from=" + encodeURIComponent(prev.hash) + "&to=" + encodeURIComponent(c.hash);
+    if (pTo !== pFrom)
+      url += "&path2=" + encodeURIComponent(pTo);
+    title = "Diff: " + path + " - " + tmShortHash(prev.hash) + " \u2192 " + tmShortHash(c.hash);
+  } else {
+    const pRev = c.path || path;
+    url = "/api/git/diff?path=" + encodeURIComponent(pRev) + "&from=" + encodeURIComponent(c.hash);
+    if (pRev !== path)
+      url += "&path2=" + encodeURIComponent(path);
+    title = "Diff: " + path + " - " + tmShortHash(c.hash) + " vs current";
+  }
+  try {
+    const d = await (await fetch(url)).json();
+    if (d.error) {
+      alert(d.error);
+      return;
+    }
+    const s = tmDiffSummary(d.diff);
+    tmShowDiffPanel(title + "  (+" + s.additions + " / -" + s.deletions + ")", d.diff);
+  } catch (e) {
+    alert("Could not reach the server.");
+  }
+}
+async function tmDoRestore() {
+  const c = tmCur();
+  if (!c || tmState.mode !== "file") return;
+  const path = tmState.path;
+  const entry = tmState.cache[path + "@" + c.hash];
+  if (!entry || entry.error || entry.binary || entry.truncated) return;
+  const dirtyNote = path !== currentFile && tabDirty.get(path) ? "Note: this file has unsaved edits in its tab; restoring replaces them in the editor." : path === currentFile && dirty ? "Note: you have unsaved edits in this file; restoring replaces them in the editor." : "";
+  if (!confirm(tmRestoreConfirm(path, c, dirtyNote)))
+    return;
+  if (path !== currentFile) await openFile(path);
+  accepting = true;
+  view.dispatch({
+    changes: {
+      from: 0,
+      to: view.state.doc.length,
+      insert: entry.content || ""
+    },
+    selection: { anchor: 0 }
+  });
+  accepting = false;
+  dirty = true;
+  tabDirty.set(path, true);
+  await saveFile();
+  $("tmMsg").textContent = "Restored " + path + " to " + tmShortHash(c.hash) + " as an uncommitted change. Undo any time from Local History.";
+}
+async function tmDoBlame() {
+  const box = $("tmBlame");
+  if (tmState.blameFor === tmState.path && !box.classList.contains("hidden")) {
+    box.classList.add("hidden");
+    return;
+  }
+  box.classList.remove("hidden");
+  box.textContent = "Loading blame\u2026";
+  try {
+    const d = await (await fetch("/api/git/blame?full=1&path=" + encodeURIComponent(tmState.path))).json();
+    box.textContent = "";
+    const head = document.createElement("div");
+    head.className = "dim";
+    head.textContent = "Blame (at HEAD)";
+    box.appendChild(head);
+    if (!d.ok || !d.lines || !d.lines.length) {
+      const el = document.createElement("div");
+      el.className = "dim";
+      el.textContent = "No blame available - the file may be untracked or have no commits.";
+      box.appendChild(el);
+      return;
+    }
+    tmState.blameFor = tmState.path;
+    for (const run of tmGroupBlame(d.lines)) {
+      const row = document.createElement("div");
+      row.className = "findRow";
+      row.textContent = "Lines " + run.from + (run.to !== run.from ? "\u2013" + run.to : "") + "  \xB7  \u{1F464} " + (run.author || "unknown") + "  \xB7  " + tmFmtDate(run.time, tmOffsetMin()) + "  \xB7  " + tmShortHash(run.hash);
+      box.appendChild(row);
+    }
+    if (d.truncated) {
+      const el = document.createElement("div");
+      el.className = "dim";
+      el.textContent = "Blame truncated at 5,000 lines.";
+      box.appendChild(el);
+    }
+  } catch (e) {
+    box.textContent = "Could not reach the server.";
+  }
+}
+$("tmClose").onclick = () => $("tmPanel").classList.add("hidden");
+$("tmPrev").onclick = () => tmStep(-1);
+$("tmNext").onclick = () => tmStep(1);
+$("tmRange").oninput = async () => {
+  tmState.idx = tmClampIdx(
+    Number($("tmRange").value),
+    tmState.commits.length
+  );
+  await tmRender();
+};
+$("tmDiffCur").onclick = () => tmDoDiff("cur");
+$("tmDiffPrev").onclick = () => tmDoDiff("prev");
+$("tmRestore").onclick = () => tmDoRestore();
+$("tmBlameBtn").onclick = () => tmDoBlame();
+$("tmHistoryBtn").onclick = async () => {
+  $("tmPanel").classList.add("hidden");
+  if (tmState.path && tmState.path !== currentFile)
+    await openFile(tmState.path);
+  $("toolHistory").click();
+};
+$("toolTimeMachine").onclick = () => {
+  hideTools();
+  openTimeMachine(currentFile);
+};
+$("gitTimeline").onclick = () => openRepoTimeline();
 var conflictPath = null;
 var conflictSource = "stages";
 var conflictBinary = false;
@@ -30486,7 +30931,8 @@ var A11Y_PANELS = [
   "pluginPanel",
   "utilsPanel",
   "releasePanel",
-  "sshPanel"
+  "sshPanel",
+  "tmPanel"
 ];
 var A11Y_ROW_CLASSES = [
   "findRow",

@@ -508,6 +508,29 @@ body.zen #files, body.zen #chat { display: none; }
   font-size: 13px; max-height: 88vh; overflow-y: auto;
 }
 #conflictPanel.hidden { display: none; }
+#tmPanel {
+  position: fixed; z-index: 71; top: 64px; right: 12px;
+  width: min(920px, 96vw); background: var(--float);
+  border: 1px solid var(--line); border-radius: 12px;
+  padding: 14px; display: flex; flex-direction: column;
+  gap: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.55);
+  font-size: 13px; max-height: 88vh; overflow-y: auto;
+}
+#tmPanel.hidden { display: none; }
+#tmMeta { white-space: pre-line; }
+#tmContent {
+  margin: 0; overflow: auto; max-height: 320px;
+  font-size: 11.5px; white-space: pre; background: var(--bg);
+  border-radius: 6px; padding: 8px;
+}
+.tmStepRow {
+  display: flex; gap: 6px; align-items: center;
+}
+.tmStepRow input[type="range"] { flex: 1; }
+.tmBtns {
+  display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+}
+#tmBlame.hidden { display: none; }
 #conflictPanes {
   display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;
 }

@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.57.0";
+    static final String VERSION = "3.58.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -3166,6 +3166,67 @@ public final class IdeServer {
                 if (path.equals("/api/git/diff")) {
                     String rel = queryParam(query, "path");
                     safe(rel);
+                    // v3.58.0: the time machine diffs a
+                    // revision against the working tree
+                    // (?from=<rev>) or two revisions
+                    // (?from=&to=); revisions ride the
+                    // hex pin, mirroring server.py. No
+                    // params = worktree vs HEAD.
+                    String frm = queryParam(query, "from");
+                    String to = queryParam(query, "to");
+                    if ((frm != null && !frm.isEmpty())
+                            || (to != null && !to.isEmpty())) {
+                        String[] revs = {frm, to};
+                        for (String rev : revs) {
+                            if (rev != null && !rev.isEmpty()
+                                    && !rev.matches(
+                                        "[0-9a-f]{7,40}")) {
+                                sendJson(out, 400,
+                                    "{\"error\":\"bad "
+                                    + "revision\"}");
+                                return;
+                            }
+                        }
+                        java.util.List<String> dargs =
+                            new java.util.ArrayList<>();
+                        dargs.add("diff");
+                        dargs.add("--no-color");
+                        boolean hasFrom = frm != null
+                            && !frm.isEmpty();
+                        boolean hasTo = to != null
+                            && !to.isEmpty();
+                        if (hasFrom && hasTo) {
+                            dargs.add(frm);
+                            dargs.add(to);
+                        } else if (hasFrom) {
+                            dargs.add(frm);
+                        } else {
+                            dargs.add("HEAD");
+                            dargs.add(to);
+                        }
+                        dargs.add("--");
+                        dargs.add(rel);
+                        // v3.58.0: across a rename the
+                        // file's second name rides as
+                        // another pathspec so git pairs
+                        // the rename, mirroring
+                        // server.py.
+                        String rel2 = queryParam(query,
+                            "path2");
+                        if (rel2 != null && !rel2.isEmpty()
+                                && !rel2.equals(rel)) {
+                            safe(rel2);
+                            dargs.add(rel2);
+                        }
+                        ProcResult gr2 = gitRun(dargs);
+                        if (gr2.code != 0)
+                            throw new IOException(trimTo(
+                                gr2.stderr, 300));
+                        sendJson(out, "{\"path\":"
+                            + Json.quote(rel) + ",\"diff\":"
+                            + Json.quote(gr2.stdout) + "}");
+                        return;
+                    }
                     ProcResult gr = gitRun(gitArgs("diff",
                         "HEAD", "--", rel));
                     if (gr.code != 0)
@@ -3184,6 +3245,35 @@ public final class IdeServer {
                     // branch pin, mirroring server.py.
                     String since = queryParam(query,
                         "since");
+                    // v3.58.0: ?path=<file> serves the
+                    // time machine's per-file timeline
+                    // (git log --follow, full hash +
+                    // date + author); ?full=1 serves
+                    // the repo timeline in the same
+                    // shape, mirroring server.py.
+                    String fpath = queryParam(query, "path");
+                    String fullP = queryParam(query, "full");
+                    if (fpath != null && !fpath.trim().isEmpty()) {
+                        fpath = fpath.trim();
+                        safe(fpath);
+                        ProcResult fl = gitRun(gitArgs("log",
+                            "--follow", "-100",
+                            "--name-status",
+                            "--format=%H%x09%at%x09%an%x09%s",
+                            "--", fpath));
+                        sendJson(out, "{\"path\":"
+                            + Json.quote(fpath) + ",\"commits\":"
+                            + fileLogJson(fl, fpath) + "}");
+                        return;
+                    }
+                    if ("1".equals(fullP)) {
+                        ProcResult fl = gitRun(gitArgs("log",
+                            "-100",
+                            "--format=%H%x09%at%x09%an%x09%s"));
+                        sendJson(out, "{\"commits\":"
+                            + fullLogJson(fl) + "}");
+                        return;
+                    }
                     ProcResult gr;
                     if (since != null
                             && !since.trim().isEmpty()) {
@@ -3317,6 +3407,84 @@ public final class IdeServer {
                             || !chash.matches("[0-9a-f]{7,40}")) {
                         sendJson(out, 400, "{\"error\":"
                             + "\"bad commit hash\"}");
+                        return;
+                    }
+                    // v3.58.0: ?path=<file> serves the
+                    // time machine's file-at-a-revision
+                    // read (a binary revision is flagged,
+                    // never garbled); ?names=1 serves the
+                    // commit's changed-files list,
+                    // mirroring server.py.
+                    String spath = queryParam(query, "path");
+                    if (spath != null && !spath.trim().isEmpty()) {
+                        spath = spath.trim();
+                        safe(spath);
+                        ProcResult sh = gitRun(gitArgs("show",
+                            chash + ":" + spath));
+                        if (sh.code != 0) {
+                            sendJson(out, 400, "{\"error\":"
+                                + Json.quote(trimTo(sh.stderr,
+                                    200)) + "}");
+                            return;
+                        }
+                        String tmBody = sh.stdout == null
+                            ? "" : sh.stdout;
+                        int size = tmBody.getBytes(
+                            StandardCharsets.UTF_8).length;
+                        if (tmBody.indexOf('\0') >= 0) {
+                            sendJson(out, "{\"path\":"
+                                + Json.quote(spath) + ",\"hash\":"
+                                + Json.quote(chash)
+                                + ",\"binary\":true,\"size\":"
+                                + size + ",\"content\":null}");
+                            return;
+                        }
+                        boolean trunc = tmBody.length()
+                            > 2000000;
+                        String content = trunc
+                            ? tmBody.substring(0, 2000000)
+                            : tmBody;
+                        sendJson(out, "{\"path\":"
+                            + Json.quote(spath) + ",\"hash\":"
+                            + Json.quote(chash)
+                            + ",\"binary\":false,\"size\":"
+                            + size + ",\"truncated\":"
+                            + trunc + ",\"content\":"
+                            + Json.quote(content) + "}");
+                        return;
+                    }
+                    if ("1".equals(queryParam(query, "names"))) {
+                        ProcResult ns = gitRun(gitArgs("show",
+                            "--name-status", "--format=",
+                            chash));
+                        if (ns.code != 0) {
+                            sendJson(out, 400, "{\"error\":"
+                                + Json.quote(trimTo(ns.stderr,
+                                    200)) + "}");
+                            return;
+                        }
+                        StringBuilder fb = new StringBuilder(
+                            "{\"hash\":" + Json.quote(chash)
+                            + ",\"files\":[");
+                        boolean firstF = true;
+                        for (String ln : ns.stdout.split("\n")) {
+                            if (ln.trim().isEmpty()) continue;
+                            String[] fp = ln.split("\t", -1);
+                            if (fp.length < 2) continue;
+                            if (!firstF) fb.append(",");
+                            firstF = false;
+                            fb.append("{\"status\":")
+                              .append(Json.quote(fp[0]))
+                              .append(",\"path\":")
+                              .append(Json.quote(
+                                  fp[fp.length - 1]));
+                            if (fp.length > 2)
+                                fb.append(",\"oldPath\":")
+                                  .append(Json.quote(fp[1]));
+                            fb.append("}");
+                        }
+                        fb.append("]}");
+                        sendJson(out, fb.toString());
                         return;
                     }
                     ProcResult gr = gitRun(gitArgs("show",
@@ -3475,6 +3643,75 @@ public final class IdeServer {
                 }
                 if (path.equals("/api/git/blame")) {
                     String rel = queryParam(query, "path");
+                    if ("1".equals(queryParam(query, "full"))) {
+                        // v3.58.0: the time machine's
+                        // "Blame (at HEAD)" - per-line
+                        // author/time for the whole file
+                        // at HEAD, capped, mirroring
+                        // server.py.
+                        safe(rel);
+                        ProcResult bf = gitRun(gitArgs(
+                            "blame", "--porcelain", "--", rel));
+                        if (bf.code != 0) {
+                            sendJson(out, "{\"ok\":false}");
+                            return;
+                        }
+                        StringBuilder lb = new StringBuilder(
+                            "{\"ok\":true,\"lines\":[");
+                        String bSha = "";
+                        String bAuthor = "";
+                        long bWhen = 0;
+                        int bFinal = 0;
+                        int bCount = 0;
+                        boolean bTrunc = false;
+                        for (String ln : bf.stdout.split("\n")) {
+                            if (ln.length() > 41
+                                    && ln.charAt(40) == ' '
+                                    && ln.substring(0, 40)
+                                        .matches("[0-9a-f]{40}")) {
+                                String[] hp = ln.split(" ");
+                                bSha = hp[0];
+                                try {
+                                    bFinal = Integer.parseInt(
+                                        hp[2]);
+                                } catch (Exception ignored) {}
+                                bAuthor = "";
+                                bWhen = 0;
+                            } else if (ln.startsWith(
+                                    "author ")) {
+                                bAuthor = ln.substring(7);
+                            } else if (ln.startsWith(
+                                    "author-time ")) {
+                                try {
+                                    bWhen = Long.parseLong(
+                                        ln.substring(12).trim());
+                                } catch (Exception ignored) {}
+                            } else if (ln.startsWith("\t")) {
+                                if (bCount >= 5000) {
+                                    bTrunc = true;
+                                    break;
+                                }
+                                if (bCount > 0) lb.append(",");
+                                bCount++;
+                                lb.append("{\"line\":")
+                                  .append(bFinal)
+                                  .append(",\"author\":")
+                                  .append(Json.quote(bAuthor))
+                                  .append(",\"time\":")
+                                  .append(bWhen)
+                                  .append(",\"hash\":")
+                                  .append(Json.quote(
+                                      bSha.length() >= 7
+                                          ? bSha.substring(0, 7)
+                                          : bSha))
+                                  .append("}");
+                            }
+                        }
+                        lb.append("],\"truncated\":")
+                          .append(bTrunc).append("}");
+                        sendJson(out, lb.toString());
+                        return;
+                    }
                     String lineS = queryParam(query, "line");
                     int lineNo = 1;
                     try { lineNo = Integer.parseInt(lineS); }
@@ -9837,6 +10074,90 @@ public final class IdeServer {
 
     private static List<String> gitArgs(String... a) {
         return GitSupport.gitArgs(a);
+    }
+
+    // v3.58.0: render `git log
+    // --format=%H%x09%at%x09%an%x09%s` output as the
+    // time machine's commits array, mirroring
+    // server.py's _parse_full_log.
+    private static String fullLogJson(ProcResult gr) {
+        StringBuilder cm = new StringBuilder("[");
+        if (gr.code == 0) {
+            boolean first = true;
+            for (String ln : gr.stdout.split("\n")) {
+                if (ln.trim().isEmpty()) continue;
+                String[] parts = ln.split("\t", -1);
+                if (parts.length < 4) continue;
+                long when = 0;
+                try {
+                    when = Long.parseLong(parts[1].trim());
+                } catch (Exception ignored) {}
+                if (!first) cm.append(",");
+                first = false;
+                cm.append("{\"hash\":")
+                  .append(Json.quote(parts[0]))
+                  .append(",\"date\":").append(when)
+                  .append(",\"author\":")
+                  .append(Json.quote(parts[2]))
+                  .append(",\"subject\":")
+                  .append(Json.quote(parts[3]))
+                  .append("}");
+            }
+        }
+        return cm.append("]").toString();
+    }
+
+    // v3.58.0: render `git log --follow --name-status`
+    // output for one file as the time machine's
+    // commits array; each commit gains the file's
+    // name AT that commit (its "path"), mirroring
+    // server.py's _parse_file_log.
+    private static String fileLogJson(ProcResult gr,
+                                      String fpath) {
+        StringBuilder cm = new StringBuilder("[");
+        if (gr.code == 0) {
+            boolean first = true;
+            StringBuilder cur = null;
+            String curPath = fpath;
+            for (String ln : gr.stdout.split("\n")) {
+                if (ln.trim().isEmpty()) continue;
+                String[] parts = ln.split("\t", -1);
+                if (parts.length >= 4
+                        && parts[0].matches("[0-9a-f]{40}")) {
+                    if (cur != null) {
+                        cur.append(",\"path\":")
+                           .append(Json.quote(curPath))
+                           .append("}");
+                        cm.append(cur);
+                    }
+                    long when = 0;
+                    try {
+                        when = Long.parseLong(
+                            parts[1].trim());
+                    } catch (Exception ignored) {}
+                    if (!first) cm.append(",");
+                    first = false;
+                    cur = new StringBuilder();
+                    cur.append("{\"hash\":")
+                       .append(Json.quote(parts[0]))
+                       .append(",\"date\":").append(when)
+                       .append(",\"author\":")
+                       .append(Json.quote(parts[2]))
+                       .append(",\"subject\":")
+                       .append(Json.quote(parts[3]));
+                    curPath = fpath;
+                } else if (cur != null && parts.length >= 2
+                        && parts[0].matches("[A-Z][0-9]*")) {
+                    curPath = parts[parts.length - 1];
+                }
+            }
+            if (cur != null) {
+                cur.append(",\"path\":")
+                   .append(Json.quote(curPath)).append("}");
+                cm.append(cur);
+            }
+        }
+        return cm.append("]").toString();
     }
 
     // Cycle 4 I1: read "ahead 3" style counts out of a
