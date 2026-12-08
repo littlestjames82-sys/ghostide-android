@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.58.0";
+    static final String VERSION = "3.59.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -536,7 +536,11 @@ public final class IdeServer {
         return b.append(']').toString();
     }
     private volatile boolean running = false;
-    private ServerSocket socket;
+    private volatile ServerSocket socket;
+    // v3.59: the web preview's LAN sharing rebinds the
+    // listening socket to all interfaces; every other
+    // state of the app is loopback-only, as always.
+    private volatile boolean lanBound = false;
 
     /* Mobile Cycle 1 (M5): the installed build's version
        code, read from the package manager so /api/health
@@ -598,12 +602,47 @@ public final class IdeServer {
 
     File workspaceDir() { return workspace; }
 
+    private ServerSocket bindSocket() throws IOException {
+        return new ServerSocket(PORT, 16, InetAddress
+            .getByName(lanBound ? "0.0.0.0" : "127.0.0.1"));
+    }
+
+    /* v3.59: swap the listening address under the
+       running accept loop. Closing the old socket makes
+       its accept() throw; the loop catches that, pauses,
+       and re-reads the socket field - so a rebind is a
+       field swap plus a close. Only the web preview's
+       LAN sharing ever asks for the LAN bind, and
+       stopping the preview (or its sharing) rebinds
+       back to loopback. */
+    synchronized void setLanBound(boolean lan) {
+        if (!running || lan == lanBound) {
+            lanBound = lan;
+            return;
+        }
+        ServerSocket fresh;
+        try {
+            fresh = bindSocket();
+        } catch (IOException e) {
+            // The old socket keeps serving; the preview
+            // status reports the bind that is real.
+            return;
+        }
+        lanBound = lan;
+        ServerSocket old = socket;
+        socket = fresh;
+        if (old != null) {
+            try { old.close(); }
+            catch (IOException ignored) { }
+        }
+    }
+
     synchronized void start() throws IOException {
         if (running) return;
         // v2.33: an interrupted restore is rolled
         // back before the server serves anything.
         backupService.reconcile();
-        socket = new ServerSocket(PORT, 16, InetAddress.getByName("127.0.0.1"));
+        socket = bindSocket();
         running = true;
         Thread t = new Thread(new Runnable() {
             @Override public void run() { loop(); }
@@ -638,6 +677,426 @@ public final class IdeServer {
         }
     }
 
+    // ---------------- v3.59: live-reload web preview ----------------
+    // The phone mirror of server.py's PREVIEW section:
+    // same routes, same gate, same snippet (the pure
+    // half lives in PreviewSupport). State is in-memory
+    // per server run. The one phone-only fact: this
+    // server normally binds loopback only, so LAN
+    // sharing REBINDS the socket while a shared preview
+    // runs (see setLanBound) and binds back at stop.
+    // Change detection mirrors the desktop: saves
+    // through the file routes bump the generation at
+    // once; a poller thread re-stats the tree every
+    // 1.5 s to catch edits made outside the IDE.
+    private final Object pvLock = new Object();
+    private boolean pvActive = false;
+    private String pvEntry = null;
+    private boolean pvShare = false;
+    private String pvToken = null;
+    private int pvGen = 0;
+    private List<String> pvLastFiles =
+        new ArrayList<>();
+    private boolean pvLastCssOnly = false;
+    private long pvStartedAt = 0;
+    private boolean pvPollCapped = false;
+    private boolean pvPollerStarted = false;
+    private static final long PV_POLL_MS = 1500;
+    private static final int PV_FILE_CAP = 8000;
+    private static final java.util.Set<String> PV_SKIP =
+        new java.util.HashSet<>(Arrays.asList(
+            ".git", "node_modules", ".ghostide",
+            ".ghostide-history", "__pycache__"));
+
+    private void pvNoteChanges(List<String> changed) {
+        if (changed == null || changed.isEmpty()) return;
+        synchronized (pvLock) {
+            if (!pvActive) return;
+            pvGen++;
+            pvLastFiles = new ArrayList<>(
+                changed.subList(0, Math.min(
+                    changed.size(), 50)));
+            boolean css = true;
+            for (String f : changed)
+                if (!f.toLowerCase(java.util.Locale.US)
+                        .endsWith(".css")) {
+                    css = false;
+                    break;
+                }
+            pvLastCssOnly = css;
+        }
+    }
+
+    private void pvNoteChange(String rel) {
+        pvNoteChanges(Collections.singletonList(rel));
+    }
+
+    private void pvStopInternal() {
+        synchronized (pvLock) {
+            pvActive = false;
+            pvEntry = null;
+            pvShare = false;
+            pvToken = null;
+            pvLastFiles = new ArrayList<>();
+            pvLastCssOnly = false;
+            pvStartedAt = 0;
+        }
+        setLanBound(false);
+    }
+
+    private String pvStatusJson() {
+        synchronized (pvLock) {
+            StringBuilder b = new StringBuilder();
+            b.append("{\"active\":").append(pvActive)
+             .append(",\"entry\":")
+             .append(pvEntry == null ? "null"
+                     : Json.quote(pvEntry))
+             .append(",\"share\":").append(pvShare)
+             .append(",\"gen\":").append(pvGen)
+             .append(",\"token\":")
+             .append(pvActive && pvToken != null
+                     ? Json.quote(pvToken) : "null")
+             .append(",\"lastFiles\":[");
+            for (int i = 0; i < pvLastFiles.size(); i++) {
+                if (i > 0) b.append(',');
+                b.append(Json.quote(pvLastFiles.get(i)));
+            }
+            b.append("],\"lastCssOnly\":")
+             .append(pvLastCssOnly)
+             .append(",\"startedAt\":")
+             .append(pvActive ? pvStartedAt / 1000 : 0)
+             .append(",\"port\":").append(PORT)
+             .append(",\"lanMode\":").append(lanBound)
+             .append(",\"tls\":false")
+             .append(",\"ips\":[");
+            boolean first = true;
+            for (String ip : lanIps()) {
+                if (!first) b.append(',');
+                first = false;
+                b.append(Json.quote(ip));
+            }
+            b.append("],\"pollSeconds\":1.5")
+             .append(",\"pollCapped\":")
+             .append(pvPollCapped)
+             .append(",\"phone\":true}");
+            return b.toString();
+        }
+    }
+
+    private List<String> lanIps() {
+        List<String> out = new ArrayList<>();
+        try {
+            java.util.Enumeration<java.net.NetworkInterface>
+                ifs = java.net.NetworkInterface
+                    .getNetworkInterfaces();
+            while (ifs != null && ifs.hasMoreElements()) {
+                java.net.NetworkInterface ni =
+                    ifs.nextElement();
+                if (!ni.isUp() || ni.isLoopback())
+                    continue;
+                java.util.Enumeration<InetAddress> addrs =
+                    ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress a = addrs.nextElement();
+                    if (a instanceof java.net.Inet4Address
+                            && (a.isSiteLocalAddress()
+                                || a.isLinkLocalAddress()))
+                        out.add(a.getHostAddress());
+                }
+            }
+        } catch (Exception ignored) { }
+        Collections.sort(out);
+        return out;
+    }
+
+    private Map<String, long[]> pvSnapshot() {
+        Map<String, long[]> snap = new HashMap<>();
+        pvWalk(workspace, workspace, snap);
+        return snap;
+    }
+
+    private void pvWalk(File root, File dir,
+                        Map<String, long[]> snap) {
+        if (snap.size() >= PV_FILE_CAP) return;
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            if (snap.size() >= PV_FILE_CAP) {
+                pvPollCapped = true;
+                return;
+            }
+            if (k.isDirectory()) {
+                if (!PV_SKIP.contains(k.getName()))
+                    pvWalk(root, k, snap);
+            } else if (k.isFile()) {
+                String rel = root.toURI().relativize(
+                    k.toURI()).getPath();
+                snap.put(rel, new long[]{
+                    k.length(), k.lastModified()});
+            }
+        }
+    }
+
+    private void pvEnsurePoller() {
+        synchronized (pvLock) {
+            if (pvPollerStarted) return;
+            pvPollerStarted = true;
+        }
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                Map<String, long[]> snap = null;
+                while (true) {
+                    try {
+                        boolean active;
+                        synchronized (pvLock) {
+                            active = pvActive;
+                        }
+                        if (active) {
+                            pvPollCapped = false;
+                            Map<String, long[]> cur =
+                                pvSnapshot();
+                            if (snap == null) {
+                                snap = cur;
+                            } else {
+                                List<String> changed =
+                                    new ArrayList<>();
+                                for (Map.Entry<String,
+                                        long[]> e
+                                        : cur.entrySet()) {
+                                    long[] was = snap.get(
+                                        e.getKey());
+                                    if (was == null
+                                            || was[0]
+                                                != e.getValue()[0]
+                                            || was[1]
+                                                != e.getValue()[1])
+                                        changed.add(
+                                            e.getKey());
+                                }
+                                for (String k
+                                        : snap.keySet())
+                                    if (!cur.containsKey(k))
+                                        changed.add(k);
+                                if (!changed.isEmpty())
+                                    pvNoteChanges(changed);
+                                snap = cur;
+                            }
+                        } else {
+                            snap = null;
+                        }
+                    } catch (Exception ignored) { }
+                    try {
+                        Thread.sleep(PV_POLL_MS);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+            }
+        }, "ghostide-preview-poll");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void pvHead(OutputStream out, int status,
+                        String type, int length,
+                        String setCookie, String location)
+            throws IOException {
+        String reason = status == 200 ? "OK"
+            : status == 302 ? "Found"
+            : status == 400 ? "Bad Request"
+            : status == 403 ? "Forbidden"
+            : status == 404 ? "Not Found" : "Error";
+        StringBuilder h = new StringBuilder();
+        h.append("HTTP/1.1 ").append(status).append(' ')
+         .append(reason)
+         .append("\r\nContent-Type: ").append(type)
+         .append("\r\nCache-Control: no-store\r\n");
+        if (length >= 0)
+            h.append("Content-Length: ").append(length)
+             .append("\r\n");
+        if (setCookie != null)
+            h.append("Set-Cookie: ").append(setCookie)
+             .append("\r\n");
+        if (location != null)
+            h.append("Location: ").append(location)
+             .append("\r\n");
+        h.append("Connection: close\r\n\r\n");
+        synchronized (out) {
+            out.write(h.toString().getBytes(
+                StandardCharsets.UTF_8));
+            out.flush();
+        }
+    }
+
+    private void pvServe(Socket s, OutputStream out,
+                         String target, String cookieHdr)
+            throws IOException {
+        if (sshSession != null) {
+            sendJson(out, 400, "{\"error\":"
+                + Json.quote(SshRemote.REFUSAL)
+                + ",\"code\":\"ssh-workspace\"}");
+            return;
+        }
+        String path = target;
+        String query = "";
+        int q = target.indexOf('?');
+        if (q >= 0) {
+            path = target.substring(0, q);
+            query = target.substring(q + 1);
+        }
+        String given = queryParam(query, "k");
+        boolean fromQuery = given != null;
+        if (!fromQuery)
+            given = PreviewSupport.cookieToken(cookieHdr);
+        boolean loop = sshLoopback(s);
+        boolean active, share;
+        String token, entry;
+        int gen;
+        synchronized (pvLock) {
+            active = pvActive;
+            share = pvShare;
+            token = pvToken;
+            entry = pvEntry;
+            gen = pvGen;
+        }
+        String[] gate = PreviewSupport.gate(
+            loop, active, share, token, given);
+        if (!"0".equals(gate[0])) {
+            sendJson(out, Integer.parseInt(gate[0]),
+                "{\"error\":" + Json.quote(gate[1]) + "}");
+            return;
+        }
+        String setCookie = null;
+        if (fromQuery && given != null)
+            setCookie = "ghostpreview=" + given
+                + "; Path=/preview; HttpOnly; SameSite=Lax";
+        if (path.equals("/preview")
+                || path.equals("/preview/")) {
+            String loc = "/preview/"
+                + java.net.URLEncoder.encode(
+                    entry == null ? "index.html" : entry,
+                    "UTF-8").replace("+", "%20")
+                .replace("%2F", "/");
+            if (fromQuery && given != null)
+                loc += "?k=" + java.net.URLEncoder
+                    .encode(given, "UTF-8");
+            pvHead(out, 302, "text/plain", 0,
+                   setCookie, loc);
+            return;
+        }
+        String rel = PreviewSupport.decodeRel(
+            path.substring("/preview/".length()));
+        if (rel == null) {
+            sendJson(out, 400,
+                "{\"error\":\"bad path\"}");
+            return;
+        }
+        if (rel.equals("__events")) {
+            pvEvents(out, query);
+            return;
+        }
+        File p;
+        try {
+            p = safe(rel);
+        } catch (IOException e) {
+            sendJson(out, 403,
+                "{\"error\":\"path escapes workspace\"}");
+            return;
+        }
+        if (p.isDirectory()) {
+            File idx = new File(p, "index.html");
+            if (idx.isFile()) {
+                p = idx;
+            } else {
+                sendJson(out, 404, "{\"error\":"
+                    + Json.quote("no index.html in " + rel)
+                    + "}");
+                return;
+            }
+        }
+        if (!p.isFile()) {
+            sendJson(out, 404, "{\"error\":"
+                + Json.quote("no such file: " + rel) + "}");
+            return;
+        }
+        byte[] data = readBytes(p);
+        String ctype = PreviewSupport.contentType(
+            p.getName());
+        if (ctype.startsWith("text/html")) {
+            String text = new String(data,
+                StandardCharsets.UTF_8);
+            // A lossy decode would corrupt the page;
+            // only inject when the bytes round-trip.
+            if (Arrays.equals(
+                    text.getBytes(StandardCharsets.UTF_8),
+                    data))
+                data = PreviewSupport.inject(text, gen)
+                    .getBytes(StandardCharsets.UTF_8);
+        }
+        pvHead(out, 200, ctype, data.length,
+               setCookie, null);
+        synchronized (out) {
+            out.write(data);
+            out.flush();
+        }
+    }
+
+    private void pvEvents(OutputStream out, String query)
+            throws IOException {
+        long since;
+        try {
+            since = Long.parseLong(
+                queryParam(query, "since") == null
+                    ? "0" : queryParam(query, "since"));
+        } catch (NumberFormatException e) {
+            sendJson(out, 400,
+                "{\"error\":\"bad since\"}");
+            return;
+        }
+        long deadline = System.currentTimeMillis()
+            + 25000;
+        while (true) {
+            int gen;
+            List<String> files;
+            boolean css, active;
+            synchronized (pvLock) {
+                gen = pvGen;
+                files = pvLastFiles;
+                css = pvLastCssOnly;
+                active = pvActive;
+            }
+            if (!active) {
+                sendJson(out, 404,
+                    "{\"error\":\"web preview is off\"}");
+                return;
+            }
+            if (gen != since
+                    || System.currentTimeMillis()
+                        >= deadline) {
+                StringBuilder b = new StringBuilder();
+                b.append("{\"gen\":").append(gen)
+                 .append(",\"files\":[");
+                if (gen != since) {
+                    for (int i = 0; i < files.size(); i++) {
+                        if (i > 0) b.append(',');
+                        b.append(Json.quote(files.get(i)));
+                    }
+                }
+                b.append("],\"cssOnly\":")
+                 .append(gen != since && css)
+                 .append(",\"timeout\":")
+                 .append(gen == since).append('}');
+                sendJson(out, b.toString());
+                return;
+            }
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
     // ---------------- request handling ----------------
 
     private void handle(Socket s) {
@@ -665,6 +1124,7 @@ public final class IdeServer {
             String target = first[1];
             int contentLength = 0;
             String pairTokenHdr = "";
+            String cookieHdr = "";
             String hdrError = null;
             int hdrStatus = 400;
             boolean clSeen = false;
@@ -709,6 +1169,11 @@ public final class IdeServer {
                 if (hn.equalsIgnoreCase(
                         "X-Pair-Token")) {
                     pairTokenHdr = hv;
+                }
+                if (hn.equalsIgnoreCase("Cookie")) {
+                    // v3.59: the preview's cookie rides
+                    // into route() for its own gate.
+                    cookieHdr = hv;
                 }
             }
             if (hdrError != null) {
@@ -853,7 +1318,8 @@ public final class IdeServer {
                     }
                 };
             try {
-                route(s, rout, method, target, body);
+                route(s, rout, method, target, body,
+                      cookieHdr);
             } catch (Exception e) {
                 if (!wrote[0]) {
                     try {
@@ -1052,7 +1518,8 @@ public final class IdeServer {
     }
 
     private void route(Socket s, OutputStream out, String method,
-                       String target, byte[] body) throws IOException {
+                       String target, byte[] body,
+                       String cookieHdr) throws IOException {
         String path = target;
         String query = "";
         int q = target.indexOf('?');
@@ -1084,6 +1551,115 @@ public final class IdeServer {
                     sshSession != null
                         ? sshSession.label()
                         : "on-device") + "}");
+            return;
+        }
+        if (path.equals("/api/preview/status")) {
+            // v3.59: the status carries the preview
+            // token, so - like the pairing code and
+            // the SSH pubkey - it is host-only.
+            if (!method.equals("GET")) {
+                sendJson(out, 400,
+                    "{\"error\":\"method not allowed\"}");
+                return;
+            }
+            if (!sshLoopback(s)) {
+                sendJson(out, 403, "{\"error\":"
+                    + "\"web preview is controlled "
+                    + "on the host\"}");
+                return;
+            }
+            sendJson(out, pvStatusJson());
+            return;
+        }
+        if (path.equals("/api/preview/start")) {
+            if (!method.equals("POST")) {
+                sendJson(out, 400,
+                    "{\"error\":\"method not allowed\"}");
+                return;
+            }
+            if (!sshLoopback(s)) {
+                sendJson(out, 403, "{\"error\":"
+                    + "\"web preview is controlled "
+                    + "on the host\"}");
+                return;
+            }
+            try {
+                Map<String, Object> d = Json.obj(
+                    Json.parse(new String(body,
+                        StandardCharsets.UTF_8)));
+                String entry = Json.str(d, "entry",
+                    "index.html");
+                if (entry == null || entry.isEmpty())
+                    entry = "index.html";
+                String low = entry.toLowerCase(
+                    java.util.Locale.US);
+                if (!low.endsWith(".html")
+                        && !low.endsWith(".htm")) {
+                    sendJson(out, 400, "{\"error\":"
+                        + Json.quote("the preview entry "
+                            + "must be an HTML file: "
+                            + entry) + "}");
+                    return;
+                }
+                File p = safe(entry);
+                if (!p.isFile()) {
+                    sendJson(out, 400, "{\"error\":"
+                        + Json.quote("no such file in "
+                            + "this workspace: " + entry)
+                        + "}");
+                    return;
+                }
+                Object shareV = d.get("share");
+                boolean share = Boolean.TRUE.equals(shareV)
+                    || "true".equals(
+                        String.valueOf(shareV));
+                String rel = workspace.toURI()
+                    .relativize(p.toURI()).getPath();
+                byte[] tb = new byte[16];
+                new java.security.SecureRandom()
+                    .nextBytes(tb);
+                StringBuilder hex = new StringBuilder();
+                for (byte b : tb)
+                    hex.append(String.format(
+                        "%02x", b & 0xff));
+                synchronized (pvLock) {
+                    pvActive = true;
+                    pvEntry = rel;
+                    pvShare = share;
+                    pvToken = hex.toString();
+                    pvGen = 1;
+                    pvLastFiles = new ArrayList<>();
+                    pvLastCssOnly = false;
+                    pvStartedAt =
+                        System.currentTimeMillis();
+                    pvPollCapped = false;
+                }
+                pvEnsurePoller();
+                // LAN sharing binds the socket wide;
+                // anything else binds it back.
+                setLanBound(share);
+            } catch (Exception e) {
+                sendJson(out, 400, "{\"error\":"
+                    + Json.quote(msg(e)) + "}");
+                return;
+            }
+            sendJson(out, pvStatusJson());
+            return;
+        }
+        if (path.equals("/api/preview/stop")) {
+            if (!method.equals("POST")) {
+                sendJson(out, 400,
+                    "{\"error\":\"method not allowed\"}");
+                return;
+            }
+            if (!sshLoopback(s)) {
+                sendJson(out, 403, "{\"error\":"
+                    + "\"web preview is controlled "
+                    + "on the host\"}");
+                return;
+            }
+            pvStopInternal();
+            sendJson(out, pvStatusJson());
             return;
         }
         if (path.equals("/api/update/check")) {
@@ -1671,6 +2247,7 @@ public final class IdeServer {
                 String content = Json.str(d, "content", "");
                 snapshotHistory(f, content);
                 writeFile(f, content);
+                pvNoteChange(rel);
                 sendJson(out, "{\"ok\":true,\"path\":" + Json.quote(rel) + "}");
             } catch (Exception e) {
                 sendJson(out, 400, "{\"error\":" + Json.quote(msg(e)) + "}");
@@ -1873,6 +2450,7 @@ public final class IdeServer {
                 if (dst.getParentFile() != null) dst.getParentFile().mkdirs();
                 if (!src.renameTo(dst))
                     throw new IOException("rename failed");
+                pvNoteChanges(Arrays.asList(from, to));
                 sendJson(out, "{\"ok\":true,\"path\":" + Json.quote(to) + "}");
             } catch (Exception e) {
                 sendJson(out, 400, "{\"error\":" + Json.quote(msg(e)) + "}");
@@ -2461,6 +3039,7 @@ public final class IdeServer {
                 if (!f.exists())
                     throw new IOException("no such file: " + rel);
                 deleteRecursive(f);
+                pvNoteChange(rel);
                 sendJson(out, "{\"ok\":true,\"path\":" + Json.quote(rel) + "}");
             } catch (Exception e) {
                 sendJson(out, 400, "{\"error\":" + Json.quote(msg(e)) + "}");
@@ -4433,6 +5012,15 @@ public final class IdeServer {
         }
         if (path.equals("/api/infill")) {
             handleInfill(out, body);
+            return;
+        }
+        if (path.equals("/preview")
+                || path.startsWith("/preview/")) {
+            // v3.59: the preview has its OWN gate (see
+            // PreviewSupport); the pair gate passes
+            // non-/api/ paths by design, so pvServe
+            // enforces the preview posture itself.
+            pvServe(s, out, target, cookieHdr);
             return;
         }
         if (path.startsWith("/api/")) {

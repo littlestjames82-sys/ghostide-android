@@ -11621,6 +11621,359 @@ try {
   };
 } catch (e) {
 }
+var PV_QR_ECC = {
+  1: [10, [[1, 16]]],
+  2: [16, [[1, 26]]],
+  3: [26, [[1, 44]]],
+  4: [18, [[2, 32]]],
+  5: [24, [[2, 43]]],
+  6: [16, [[4, 27]]],
+  7: [18, [[4, 31]]],
+  8: [22, [[2, 38], [2, 39]]],
+  9: [22, [[3, 36], [2, 37]]],
+  10: [26, [[4, 43], [1, 44]]]
+};
+var PV_QR_ALIGN = {
+  1: [],
+  2: [6, 18],
+  3: [6, 22],
+  4: [6, 26],
+  5: [6, 30],
+  6: [6, 34],
+  7: [6, 22, 38],
+  8: [6, 24, 42],
+  9: [6, 26, 46],
+  10: [6, 28, 50]
+};
+var PV_QR_REM = {
+  1: 0,
+  2: 7,
+  3: 7,
+  4: 7,
+  5: 7,
+  6: 7,
+  7: 0,
+  8: 0,
+  9: 0,
+  10: 0
+};
+var PV_GEXP = [];
+var PV_GLOG = [];
+(function pvGfInit() {
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    PV_GEXP[i] = x;
+    PV_GLOG[x] = i;
+    x <<= 1;
+    if (x & 256) x ^= 285;
+  }
+  for (let i = 255; i < 512; i++)
+    PV_GEXP[i] = PV_GEXP[i - 255];
+})();
+function pvGfMul(a, b) {
+  return a && b ? PV_GEXP[PV_GLOG[a] + PV_GLOG[b]] : 0;
+}
+function pvUtf8Bytes(text) {
+  const out = [];
+  for (const ch of String(text)) {
+    const cp = ch.codePointAt(0);
+    if (cp < 128) out.push(cp);
+    else if (cp < 2048) {
+      out.push(192 | cp >> 6, 128 | cp & 63);
+    } else if (cp < 65536) {
+      out.push(
+        224 | cp >> 12,
+        128 | cp >> 6 & 63,
+        128 | cp & 63
+      );
+    } else {
+      out.push(
+        240 | cp >> 18,
+        128 | cp >> 12 & 63,
+        128 | cp >> 6 & 63,
+        128 | cp & 63
+      );
+    }
+  }
+  return out;
+}
+function pvQrTotalDataCw(version) {
+  let n = 0;
+  for (const g of PV_QR_ECC[version][1]) n += g[0] * g[1];
+  return n;
+}
+function pvQrDataCodewords(text, version) {
+  const bytes = pvUtf8Bytes(text);
+  const total = pvQrTotalDataCw(version);
+  const capBits = total * 8;
+  const bits = [];
+  const push = (val, len) => {
+    for (let i = len - 1; i >= 0; i--)
+      bits.push(val >>> i & 1);
+  };
+  push(4, 4);
+  push(bytes.length, version <= 9 ? 8 : 16);
+  for (const b of bytes) push(b, 8);
+  if (bits.length > capBits) return null;
+  const term = Math.min(4, capBits - bits.length);
+  for (let i = 0; i < term; i++) bits.push(0);
+  while (bits.length % 8) bits.push(0);
+  const pads = [236, 17];
+  for (let p = 0; bits.length < capBits; p++)
+    push(pads[p % 2], 8);
+  const out = [];
+  for (let i = 0; i < bits.length; i += 8) {
+    let b = 0;
+    for (let j = 0; j < 8; j++) b = b << 1 | bits[i + j];
+    out.push(b);
+  }
+  return out;
+}
+function pvRsGenerator(deg) {
+  let g = [1];
+  for (let i = 0; i < deg; i++) {
+    const next = new Array(g.length + 1).fill(0);
+    for (let j = 0; j < g.length; j++) {
+      next[j] ^= pvGfMul(g[j], 1);
+      next[j + 1] ^= pvGfMul(g[j], PV_GEXP[i]);
+    }
+    g = next;
+  }
+  return g;
+}
+function pvRsRemainder(data, deg) {
+  const g = pvRsGenerator(deg);
+  const work = data.concat(new Array(deg).fill(0));
+  for (let i = 0; i < data.length; i++) {
+    const coef = work[i];
+    if (!coef) continue;
+    for (let j = 0; j < g.length; j++)
+      work[i + j] ^= pvGfMul(g[j], coef);
+  }
+  return work.slice(data.length);
+}
+function pvQrBlocks(dataCw, version) {
+  const [ecLen, groups] = PV_QR_ECC[version];
+  const blocks = [];
+  let off = 0;
+  for (const [count, per] of groups)
+    for (let k = 0; k < count; k++) {
+      const d = dataCw.slice(off, off + per);
+      off += per;
+      blocks.push({ data: d, ecc: pvRsRemainder(d, ecLen) });
+    }
+  const bits = [];
+  const pushByte = (b) => {
+    for (let i = 7; i >= 0; i--) bits.push(b >>> i & 1);
+  };
+  const maxData = Math.max(...blocks.map((b) => b.data.length));
+  for (let i = 0; i < maxData; i++)
+    for (const b of blocks)
+      if (i < b.data.length) pushByte(b.data[i]);
+  for (let i = 0; i < ecLen; i++)
+    for (const b of blocks) pushByte(b.ecc[i]);
+  for (let i = 0; i < PV_QR_REM[version]; i++) bits.push(0);
+  return bits;
+}
+function pvQrFormatBits(mask) {
+  const data = mask;
+  let rem = data;
+  for (let i = 0; i < 10; i++)
+    rem = rem << 1 ^ (rem >>> 9) * 1335;
+  return (data << 10 | rem) ^ 21522;
+}
+function pvQrVersionBits(version) {
+  let x = version << 12;
+  for (let p = 31 - Math.clz32(x); p >= 12; p--)
+    if (x & 1 << p) x ^= 7973 << p - 12;
+  return version << 12 | x;
+}
+var PV_QR_MASKS = [
+  (r, c) => (r + c) % 2 === 0,
+  (r, c) => r % 2 === 0,
+  (r, c) => c % 3 === 0,
+  (r, c) => (r + c) % 3 === 0,
+  (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0,
+  (r, c) => r * c % 2 + r * c % 3 === 0,
+  (r, c) => (r * c % 2 + r * c % 3) % 2 === 0,
+  (r, c) => ((r + c) % 2 + r * c % 3) % 2 === 0
+];
+function pvQrDraw(version, bits, mask) {
+  const size = version * 4 + 17;
+  const m = [], fn = [];
+  for (let r = 0; r < size; r++) {
+    m.push(new Array(size).fill(0));
+    fn.push(new Array(size).fill(false));
+  }
+  const setF = (r, c, v) => {
+    if (r >= 0 && r < size && c >= 0 && c < size) {
+      m[r][c] = v ? 1 : 0;
+      fn[r][c] = true;
+    }
+  };
+  for (let i = 0; i < size; i++) {
+    setF(6, i, i % 2 === 0);
+    setF(i, 6, i % 2 === 0);
+  }
+  const finder = (cr, cc) => {
+    for (let dr = -4; dr <= 4; dr++)
+      for (let dc = -4; dc <= 4; dc++) {
+        const dist = Math.max(Math.abs(dr), Math.abs(dc));
+        setF(cr + dr, cc + dc, dist !== 2 && dist !== 4);
+      }
+  };
+  finder(3, 3);
+  finder(3, size - 4);
+  finder(size - 4, 3);
+  const centers = PV_QR_ALIGN[version];
+  for (const r of centers)
+    for (const c of centers) {
+      if (r === centers[0] && c === centers[0] || r === centers[0] && c === centers[centers.length - 1] || r === centers[centers.length - 1] && c === centers[0]) continue;
+      for (let dr = -2; dr <= 2; dr++)
+        for (let dc = -2; dc <= 2; dc++)
+          setF(
+            r + dr,
+            c + dc,
+            Math.max(Math.abs(dr), Math.abs(dc)) !== 1
+          );
+    }
+  const fmt = pvQrFormatBits(mask);
+  const bit = (i) => fmt >>> i & 1;
+  for (let i = 0; i <= 5; i++) setF(i, 8, bit(i));
+  setF(7, 8, bit(6));
+  setF(8, 8, bit(7));
+  setF(8, 7, bit(8));
+  for (let i = 9; i < 15; i++) setF(8, 14 - i, bit(i));
+  for (let i = 0; i < 8; i++) setF(8, size - 1 - i, bit(i));
+  for (let i = 8; i < 15; i++)
+    setF(size - 15 + i, 8, bit(i));
+  setF(size - 8, 8, 1);
+  if (version >= 7) {
+    const vb = pvQrVersionBits(version);
+    for (let i = 0; i < 18; i++) {
+      const v = vb >>> i & 1;
+      setF(Math.floor(i / 3), size - 11 + i % 3, v);
+      setF(size - 11 + i % 3, Math.floor(i / 3), v);
+    }
+  }
+  let bi = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    const up = (right + 1 & 2) === 0;
+    for (let vert = 0; vert < size; vert++) {
+      const r = up ? size - 1 - vert : vert;
+      for (let j = 0; j < 2; j++) {
+        const c = right - j;
+        if (fn[r][c]) continue;
+        let v = bi < bits.length ? bits[bi] : 0;
+        bi++;
+        if (PV_QR_MASKS[mask](r, c)) v ^= 1;
+        m[r][c] = v;
+      }
+    }
+  }
+  return m;
+}
+function pvQrPenalty(m) {
+  const size = m.length;
+  let score = 0;
+  const lines = [];
+  for (let r = 0; r < size; r++) lines.push(m[r]);
+  for (let c = 0; c < size; c++) {
+    const col = [];
+    for (let r = 0; r < size; r++) col.push(m[r][c]);
+    lines.push(col);
+  }
+  for (const line of lines) {
+    let run = 1;
+    for (let i = 1; i <= line.length; i++) {
+      if (i < line.length && line[i] === line[i - 1]) run++;
+      else {
+        if (run >= 5) score += 3 + (run - 5);
+        run = 1;
+      }
+    }
+    for (let i = 0; i + 11 <= line.length; i++) {
+      const w = line.slice(i, i + 11).join("");
+      if (w === "00001011101" || w === "10111010000")
+        score += 40;
+    }
+  }
+  for (let r = 0; r + 1 < size; r++)
+    for (let c = 0; c + 1 < size; c++)
+      if (m[r][c] === m[r][c + 1] && m[r][c] === m[r + 1][c] && m[r][c] === m[r + 1][c + 1]) score += 3;
+  let dark = 0;
+  for (const row of m) for (const v of row) dark += v;
+  const total = size * size;
+  const k = Math.ceil(
+    Math.abs(dark * 20 - total * 10) / total
+  ) - 1;
+  score += k * 10;
+  return score;
+}
+function pvQrEncode(text) {
+  const bytes = pvUtf8Bytes(text);
+  let version = 0;
+  for (let v = 1; v <= 10; v++) {
+    const need = 4 + (v <= 9 ? 8 : 16) + bytes.length * 8;
+    if (need <= pvQrTotalDataCw(v) * 8) {
+      version = v;
+      break;
+    }
+  }
+  if (!version) return null;
+  const dataCw = pvQrDataCodewords(text, version);
+  if (!dataCw) return null;
+  const bits = pvQrBlocks(dataCw, version);
+  let best = null, bestScore = Infinity;
+  for (let mask = 0; mask < 8; mask++) {
+    const m = pvQrDraw(version, bits, mask);
+    const s = pvQrPenalty(m);
+    if (s < bestScore) {
+      bestScore = s;
+      best = m;
+    }
+  }
+  return { version, size: version * 4 + 17, modules: best };
+}
+function pvUrls(st) {
+  if (!st || !st.active) return { local: null, lan: null };
+  const entry = st.entry || "index.html";
+  const tail = "/preview/" + entry.split("/").map(encodeURIComponent).join("/") + "?k=" + encodeURIComponent(st.token || "");
+  const local = "http://127.0.0.1:" + st.port + tail;
+  let lan = null;
+  if (st.share && st.ips && st.ips.length)
+    lan = (st.tls ? "https" : "http") + "://" + st.ips[0] + ":" + st.port + tail;
+  return { local, lan };
+}
+function pvStateLines(st) {
+  if (!st) return ["Web preview status unavailable."];
+  if (!st.active) return ["Web preview is off."];
+  const lines = [];
+  if (!st.share) {
+    lines.push("This device only: the preview is served on this device and no other device can open it.");
+  } else if (st.ips && st.ips.length) {
+    lines.push("Sharing is on. Anyone on this Wi-Fi can open this link while sharing is on. The link carries a preview-only token that dies when the preview stops.");
+  } else if (st.phone) {
+    lines.push("Sharing is on, but this phone reports no Wi-Fi address, so no other device can reach the link yet.");
+  } else {
+    lines.push("Sharing is on, but this server is bound to this device only (loopback), so no other device can reach the link. Restart the server in LAN mode (GHOST_IDE_HOST) to share.");
+  }
+  if (st.lastFiles && st.lastFiles.length)
+    lines.push("Last change: " + st.lastFiles.slice(0, 3).join(", ") + (st.lastCssOnly ? " (stylesheets swapped, no full reload)" : ""));
+  return lines;
+}
+try {
+  window.__ghostPreview = {
+    pvQrEncode,
+    pvQrDataCodewords,
+    pvQrFormatBits,
+    pvQrVersionBits,
+    pvUrls,
+    pvStateLines
+  };
+} catch (e) {
+}
 function isNearBottom(st, ch, sh, thr) {
   return sh - (st + ch) <= (thr || 80);
 }
@@ -14627,6 +14980,8 @@ async function switchWorkspace(p, quiet) {
     return false;
   }
   finishWorkspaceSwitch(d.workspace);
+  postJson("/api/preview/stop", {}).catch(() => {
+  });
   return true;
 }
 function finishWorkspaceSwitch(label) {
@@ -19180,6 +19535,7 @@ var I18N = {
   toolDepHealth: { en: "Dependency health", es: "Salud de dependencias" },
   toolRelease: { en: "Release wizard", es: "Asistente de publicaci\xF3n" },
   toolShipCheck: { en: "Ship check", es: "Comprobaci\xF3n de publicaci\xF3n" },
+  toolWebPreview: { en: "Web preview", es: "Vista previa web" },
   toolHealth: { en: "Code health", es: "Salud del c\xF3digo" },
   toolStreaks: { en: "\u{1F525} Streaks & digest", es: "\u{1F525} Racha y resumen" },
   toolUtils: { en: "Dev utilities", es: "Utilidades de desarrollo" },
@@ -22687,6 +23043,7 @@ var COMMANDS = [
   { title: "Dependency health", run: () => $("toolDepHealth").click() },
   { title: "Release wizard", run: () => $("toolRelease").click() },
   { title: "Ship check", run: () => $("toolShipCheck").click() },
+  { title: "Web preview", run: () => $("toolWebPreview").click() },
   { title: "Code health", run: () => $("toolHealth").click() },
   { title: "Streaks & digest", run: () => $("toolStreaks").click() },
   { title: "Tree checkpoints", run: () => $("toolTreeCkpts").click() },
@@ -34801,6 +35158,177 @@ async function openStreaks() {
   box.appendChild(clearBtn);
 }
 $("toolStreaks").onclick = openStreaks;
+function pvDiv(box, text, cls) {
+  const d = document.createElement("div");
+  if (cls) d.className = cls;
+  d.textContent = text;
+  box.appendChild(d);
+  return d;
+}
+function pvDrawQr(canvas, text) {
+  const qr = pvQrEncode(text);
+  if (!qr) return false;
+  const scale = Math.max(
+    2,
+    Math.floor(264 / (qr.size + 8))
+  );
+  const px = (qr.size + 8) * scale;
+  canvas.width = px;
+  canvas.height = px;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, px, px);
+  ctx.fillStyle = "#000000";
+  for (let r = 0; r < qr.size; r++)
+    for (let c = 0; c < qr.size; c++)
+      if (qr.modules[r][c])
+        ctx.fillRect(
+          (c + 4) * scale,
+          (r + 4) * scale,
+          scale,
+          scale
+        );
+  return true;
+}
+async function pvFetchStatus() {
+  const r = await fetch("/api/preview/status");
+  const d = await r.json();
+  if (d.error) throw new Error(d.error);
+  return d;
+}
+async function openWebPreview() {
+  if (sshRefuse()) return;
+  hideTools();
+  $("todoTitle").textContent = "Web preview";
+  const box = $("todoResults");
+  box.textContent = "";
+  $("todoPanel").classList.remove("hidden");
+  let st = null;
+  try {
+    st = await pvFetchStatus();
+  } catch (e) {
+    pvDiv(box, "Web preview status unavailable: " + e.message, "dim");
+    return;
+  }
+  pvRenderPreview(box, st);
+}
+function pvRenderPreview(box, st) {
+  box.textContent = "";
+  const urls = pvUrls(st);
+  for (const line of pvStateLines(st))
+    pvDiv(box, line, "dim");
+  if (st.active) {
+    const row = document.createElement("div");
+    const entryLabel2 = document.createElement("span");
+    entryLabel2.textContent = "Entry: " + st.entry;
+    row.appendChild(entryLabel2);
+    box.appendChild(row);
+    const showUrl = urls.lan || urls.local;
+    const urlDiv = pvDiv(box, showUrl);
+    urlDiv.style.wordBreak = "break-all";
+    const btnRow = document.createElement("div");
+    const copyBtn = document.createElement("button");
+    copyBtn.textContent = "Copy link";
+    copyBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(showUrl);
+        copyBtn.textContent = "Copied";
+      } catch (e) {
+        copyBtn.textContent = "Copy failed";
+      }
+    };
+    btnRow.appendChild(copyBtn);
+    const openBtn = document.createElement("button");
+    openBtn.textContent = "Open preview";
+    openBtn.onclick = () => window.open(urls.local, "_blank");
+    btnRow.appendChild(openBtn);
+    const stopBtn = document.createElement("button");
+    stopBtn.textContent = "Stop preview";
+    stopBtn.onclick = async () => {
+      try {
+        const r = await postJson("/api/preview/stop", {});
+        if (r.error) throw new Error(r.error);
+        pvRenderPreview(box, await pvFetchStatus());
+      } catch (e) {
+        pvDiv(box, "Stop failed: " + e.message, "dim");
+      }
+    };
+    btnRow.appendChild(stopBtn);
+    const refreshBtn = document.createElement("button");
+    refreshBtn.textContent = "Refresh status";
+    refreshBtn.onclick = async () => {
+      try {
+        pvRenderPreview(box, await pvFetchStatus());
+      } catch (e) {
+        pvDiv(
+          box,
+          "Refresh failed: " + e.message,
+          "dim"
+        );
+      }
+    };
+    btnRow.appendChild(refreshBtn);
+    box.appendChild(btnRow);
+    if (urls.lan) {
+      pvDiv(box, "Scan with another device on this Wi-Fi:", "dim");
+      const canvas = document.createElement("canvas");
+      canvas.setAttribute("role", "img");
+      canvas.setAttribute(
+        "aria-label",
+        "QR code for the preview link"
+      );
+      box.appendChild(canvas);
+      if (!pvDrawQr(canvas, urls.lan))
+        pvDiv(box, "The link is too long for a QR code; copy it instead.", "dim");
+    }
+    pvDiv(box, "Pages reload when files change: IDE saves reload at once, edits made outside the IDE are picked up within about " + (st.pollSeconds || 1.5) + " seconds. CSS-only changes swap the stylesheets without a full reload.", "dim");
+    return;
+  }
+  pvDiv(
+    box,
+    "Serve this project as a web site from this device, with live reload while you edit.",
+    "dim"
+  );
+  const entryRow = document.createElement("div");
+  const entryLabel = document.createElement("label");
+  entryLabel.textContent = "Entry file ";
+  const entryIn = document.createElement("input");
+  entryIn.type = "text";
+  entryIn.setAttribute(
+    "aria-label",
+    "Preview entry file"
+  );
+  entryIn.value = currentFile && /\.html?$/i.test(currentFile) ? currentFile : "index.html";
+  entryRow.appendChild(entryLabel);
+  entryRow.appendChild(entryIn);
+  box.appendChild(entryRow);
+  const shareRow = document.createElement("div");
+  const shareIn = document.createElement("input");
+  shareIn.type = "checkbox";
+  shareIn.id = "pvShareToggle";
+  const shareLabel = document.createElement("label");
+  shareLabel.htmlFor = "pvShareToggle";
+  shareLabel.textContent = " Share on this Wi-Fi (another device can open the preview)";
+  shareRow.appendChild(shareIn);
+  shareRow.appendChild(shareLabel);
+  box.appendChild(shareRow);
+  const startBtn = document.createElement("button");
+  startBtn.textContent = "Start preview";
+  startBtn.onclick = async () => {
+    try {
+      const r = await postJson("/api/preview/start", {
+        entry: entryIn.value.trim(),
+        share: shareIn.checked
+      });
+      if (r.error) throw new Error(r.error);
+      pvRenderPreview(box, await pvFetchStatus());
+    } catch (e) {
+      pvDiv(box, "Start failed: " + e.message, "dim");
+    }
+  };
+  box.appendChild(startBtn);
+}
+$("toolWebPreview").onclick = openWebPreview;
 async function openBackup() {
   hideTools();
   $("todoTitle").textContent = "Encrypted backup";

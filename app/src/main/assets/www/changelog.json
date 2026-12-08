@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.59.0",
+   "date": "Dec 8, 2026",
+   "goal": "Live-reload web preview + QR",
+   "summary": "Wave 4. Audit: the in-app Preview panel renders Markdown/images/text from the editor buffer - no served HTML preview or live reload existed; the IDE servers only ever served the IDE itself plus /api/raw. Pair auth is ide"
+  },
+  {
    "version": "3.58.0",
    "date": "Dec 8, 2026",
    "goal": "Git time machine",
