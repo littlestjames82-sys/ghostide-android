@@ -75,6 +75,7 @@ setTimeout(function () {
     <div class="panel-head"><span id="filesHeadTxt">FILES</span> <span><button id="treeCollapseBtn" title="Collapse the file tree (wide screens)" aria-label="Collapse file tree">«</button><button id="wsBtn" title="Open a different folder (desktop)" aria-label="Open a different folder">📂</button> <button id="treeSortBtn" aria-label="Toggle file tree order" title="Toggle the file tree order: server order or A-Z">⇅</button> <button id="newFileBtn" title="New file">+ New</button></span></div>
     <input id="fileFilter" aria-label="Filter files" type="text" placeholder="Filter files…">
     <div id="wsPath" class="hint"></div>
+    <div id="wsRemoteChip" class="hidden" role="status"></div>
     <div id="watchFeed" class="dim"></div>
     <div class="dim">● changed on disk · ◆ uncommitted in git</div>
     <div id="fileTree"></div>
@@ -443,6 +444,37 @@ setTimeout(function () {
   </div>
 </div>
 <div id="wsMenu" class="hidden"></div>
+<div id="sshPanel" class="hidden" role="dialog" aria-label="Open remote folder over SSH">
+  <div class="panel-head"><h3>🔌 Open remote folder (SSH)</h3><button id="sshClose" aria-label="Close SSH connect">✕</button></div>
+  <label>Host <input id="sshHost" aria-label="SSH host" type="text" placeholder="server.example.com"></label>
+  <label>Port <input id="sshPort" aria-label="SSH port" type="number" value="22" min="1" max="65535"></label>
+  <label>User <input id="sshUser" aria-label="SSH user" type="text" placeholder="user"></label>
+  <label>Remote folder <input id="sshPath" aria-label="Remote folder path" type="text" placeholder="/home/user/project"></label>
+  <div class="row" role="radiogroup" aria-label="Authentication method">
+    <label><input type="radio" name="sshAuth" id="sshAuthKey" value="key" checked> App key</label>
+    <label><input type="radio" name="sshAuth" id="sshAuthPw" value="password"> Password</label>
+  </div>
+  <div id="sshKeyRow">
+    <p class="hint">The app signs in with its own key. Add this public key to the server account's <code>authorized_keys</code> file:</p>
+    <textarea id="sshPubkey" aria-label="App SSH public key" readonly rows="3"></textarea>
+    <button id="sshCopyKey">Copy public key</button>
+  </div>
+  <div id="sshPwRow" class="hidden">
+    <label>Password <input id="sshPassword" aria-label="SSH password" type="password" autocomplete="off"></label>
+    <p class="hint">The password is used once to connect and is never saved - not in settings, not in chat history, nowhere.</p>
+  </div>
+  <div id="sshFpRow" class="hidden">
+    <p>First connection to this host. Check this fingerprint against the server's own, then trust it:</p>
+    <p><code id="sshFingerprint"></code> <span id="sshKeyType" class="tag"></span></p>
+    <button id="sshTrustBtn">Trust this host key and connect</button>
+  </div>
+  <p id="sshError" class="hidden" role="alert"></p>
+  <div class="row" style="display:flex;gap:8px">
+    <button id="sshConnectBtn">Connect</button>
+    <button id="sshCancelBtn">Cancel</button>
+  </div>
+  <p class="hint">Remote folders support browsing, opening, editing and saving files. Run, git, the agent, search and language features stay local-only for now. Saves go straight to the server with no locking - last writer wins.</p>
+</div>
 <div id="findPanel" class="hidden">
   <h3 id="findTitle">Find in project</h3>
   <input id="findQuery" aria-label="Search for" placeholder="Search for…">

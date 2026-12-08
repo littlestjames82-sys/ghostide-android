@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.50.0";
+    static final String VERSION = "3.51.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -66,6 +66,11 @@ public final class IdeServer {
     private final Context ctx;
     private final LlamaBrain brain;
     private final File workspace;
+    // v3.51.0: SSH remote workspace session (SshRemote);
+    // non-null means the file APIs proxy to SFTP and
+    // every other API refuses honestly. Disconnect (or
+    // server stop) tears the session down.
+    private SshRemote sshSession;
     // Roadmap G38: classroom view state (in memory only).
     private String csCode;
     private String csHost;
@@ -870,12 +875,202 @@ public final class IdeServer {
         }
     }
 
+    /* v3.51.0: SSH remote workspace helpers - the
+       mirror of the desktop server's ssh glue. */
+    private static boolean sshAllowed(String path,
+                                      String method) {
+        if (method.equals("GET")) {
+            return path.equals("/api/health")
+                || path.equals("/api/workspace")
+                || path.equals("/api/trust")
+                || path.equals("/api/files")
+                || path.equals("/api/file")
+                || path.equals("/api/file/chunk")
+                || path.equals("/api/ssh/pubkey");
+        }
+        if (method.equals("POST")) {
+            return path.equals("/api/workspace")
+                || path.equals("/api/file")
+                || path.equals("/api/file/delete")
+                || path.equals("/api/dir")
+                || path.equals("/api/file/rename")
+                || path.equals("/api/ssh/connect")
+                || path.equals("/api/ssh/disconnect");
+        }
+        return false;
+    }
+
+    private static String sshErrorJson(
+            SshRemote.SshError e) {
+        return "{\"error\":" + Json.quote(e.getMessage())
+            + (e.code != null
+                ? ",\"code\":" + Json.quote(e.code) : "")
+            + "}";
+    }
+
+    private static boolean sshLoopback(Socket s) {
+        return s.getInetAddress() != null
+            && s.getInetAddress().isLoopbackAddress();
+    }
+
+    private File sshBinDir() {
+        File dir = new File(ctx.getFilesDir(), "ssh-bin");
+        try {
+            dir.mkdirs();
+            String nl = ctx.getApplicationInfo()
+                .nativeLibraryDir;
+            String[][] links = {
+                {"ssh", "libsshbin.so"},
+                {"sftp", "libsftpbin.so"},
+                {"ssh-keygen", "libsshkeygenbin.so"},
+                {"ssh-keyscan", "libsshkeyscanbin.so"},
+            };
+            for (String[] l : links) {
+                File link = new File(dir, l[0]);
+                if (!link.exists()) {
+                    try {
+                        android.system.Os.symlink(
+                            new File(nl, l[1])
+                                .getAbsolutePath(),
+                            link.getAbsolutePath());
+                    } catch (Exception ignored) { }
+                }
+            }
+        } catch (Exception ignored) { }
+        return dir;
+    }
+
+    private Map<String, String> sshEnv() {
+        Map<String, String> env = new HashMap<>();
+        String nl = ctx.getApplicationInfo()
+            .nativeLibraryDir;
+        env.put("LD_LIBRARY_PATH", nl);
+        env.put("HOME",
+                ctx.getFilesDir().getAbsolutePath());
+        env.put("TMPDIR",
+                ctx.getCacheDir().getAbsolutePath());
+        return env;
+    }
+
+    private SshRemote newSshRemote(String host, int port,
+            String user, String path, String auth) {
+        return new SshRemote(sshBinDir(), ctx.getFilesDir(),
+            ctx.getCacheDir(), sshEnv(),
+            GitTokenKeystore.forSsh(ctx),
+            host, port, user, path, auth);
+    }
+
+    private void handleSshConnect(OutputStream out,
+            byte[] body, Socket s) throws IOException {
+        if (!sshLoopback(s)) {
+            sendJson(out, 403, "{\"error\":"
+                + "\"SSH connect is only available "
+                + "on the host\"}");
+            return;
+        }
+        Map<String, Object> d;
+        try {
+            d = Json.obj(Json.parse(new String(body,
+                StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            sendJson(out, 400, "{\"error\":\"bad JSON\"}");
+            return;
+        }
+        String host = Json.str(d, "host", "").trim();
+        String user = Json.str(d, "user", "").trim();
+        String rpath = Json.str(d, "path", "").trim();
+        String auth = Json.str(d, "auth", "key").trim();
+        String password = Json.str(d, "password", "");
+        boolean trust = Boolean.TRUE.equals(
+            d.get("trust"));
+        int port = 22;
+        Object portObj = d.get("port");
+        if (portObj instanceof Number)
+            port = ((Number) portObj).intValue();
+        if (host.isEmpty() || user.isEmpty()) {
+            sendJson(out, 400, "{\"error\":\"host and "
+                + "user are required\"}");
+            return;
+        }
+        if (host.contains("/") || host.contains("@")
+                || host.contains(" ")
+                || user.contains("@")
+                || user.contains(" ")
+                || user.contains("/")) {
+            sendJson(out, 400, "{\"error\":\"bad host "
+                + "or user\"}");
+            return;
+        }
+        if (port < 1 || port > 65535) {
+            sendJson(out, 400, "{\"error\":\"port must "
+                + "be 1-65535\"}");
+            return;
+        }
+        if (!rpath.startsWith("/")) {
+            sendJson(out, 400, "{\"error\":\"remote path "
+                + "must be absolute (start with /)\"}");
+            return;
+        }
+        if (!auth.equals("key") && !auth.equals("password")) {
+            sendJson(out, 400, "{\"error\":\"auth must "
+                + "be key or password\"}");
+            return;
+        }
+        if (auth.equals("password") && password.isEmpty()) {
+            sendJson(out, 400, "{\"error\":\"a password "
+                + "is required for password auth (it is "
+                + "never saved)\"}");
+            return;
+        }
+        SshRemote candidate = newSshRemote(host, port,
+            user, rpath, auth);
+        try {
+            String result = candidate.connect(password,
+                                              trust);
+            if (result.startsWith("hostkey:")) {
+                String[] parts = result.substring(8)
+                    .split("\n");
+                candidate.close();
+                sendJson(out, "{\"status\":\"hostkey\","
+                    + "\"fingerprint\":"
+                    + Json.quote(parts[0])
+                    + ",\"keyType\":"
+                    + Json.quote(parts.length > 1
+                        ? parts[1] : "") + "}");
+                return;
+            }
+            if (sshSession != null) sshSession.close();
+            sshSession = candidate;
+            sendJson(out, "{\"ok\":true,\"workspace\":"
+                + Json.quote(candidate.label()) + "}");
+        } catch (SshRemote.SshError e) {
+            candidate.close();
+            int status = "host-key-changed".equals(e.code)
+                ? 409 : 400;
+            sendJson(out, status, sshErrorJson(e));
+        }
+    }
+
     private void route(Socket s, OutputStream out, String method,
                        String target, byte[] body) throws IOException {
         String path = target;
         String query = "";
         int q = target.indexOf('?');
         if (q >= 0) { path = target.substring(0, q); query = target.substring(q + 1); }
+
+        // v3.51.0: while an SSH remote workspace is
+        // active, only the browse/open/edit/save APIs
+        // (and the SSH connect/disconnect/pubkey
+        // routes) run; everything else refuses with
+        // the honest message instead of operating on
+        // the on-device workspace by mistake.
+        if (sshSession != null && path.startsWith("/api/")
+                && !sshAllowed(path, method)) {
+            sendJson(out, 400, "{\"error\":"
+                + Json.quote(SshRemote.REFUSAL)
+                + ",\"code\":\"ssh-workspace\"}");
+            return;
+        }
 
         if (path.equals("/api/health")) {
             sendJson(out, "{\"model\":\"" + (brain.isLoaded() ? "up" : "down")
@@ -885,7 +1080,10 @@ public final class IdeServer {
                 + ",\"pairRequired\":true"
                 + ",\"backupFormats\":[1,2]"
                 + ",\"targetSdk\":36"
-                + ",\"workspace\":\"on-device\"}");
+                + ",\"workspace\":" + Json.quote(
+                    sshSession != null
+                        ? sshSession.label()
+                        : "on-device") + "}");
             return;
         }
         if (path.equals("/api/update/check")) {
@@ -1003,6 +1201,37 @@ public final class IdeServer {
             return;
         }
         if (path.equals("/api/files")) {
+            if (sshSession != null) {
+                // v3.51.0: remote listing via SFTP.
+                try {
+                    List<String[]> rentries =
+                        sshSession.listFiles();
+                    StringBuilder rb = new StringBuilder(
+                        "{\"files\":[");
+                    for (int i = 0; i < rentries.size(); i++) {
+                        String[] e = rentries.get(i);
+                        if (i > 0) rb.append(',');
+                        rb.append("{\"path\":")
+                          .append(Json.quote(e[0]))
+                          .append(",\"type\":\"")
+                          .append(e[1]).append("\"");
+                        if (e[1].equals("file")) {
+                            rb.append(",\"size\":")
+                              .append(e[2].isEmpty()
+                                  ? "0" : e[2])
+                              .append(",\"mtime\":")
+                              .append(e[3].isEmpty()
+                                  ? "0" : e[3]);
+                        }
+                        rb.append("}");
+                    }
+                    rb.append("]}");
+                    sendJson(out, rb.toString());
+                } catch (SshRemote.SshError e) {
+                    sendJson(out, 400, sshErrorJson(e));
+                }
+                return;
+            }
             List<String> entries = new ArrayList<>();
             walk(workspace, workspace, entries);
             Collections.sort(entries);
@@ -1099,6 +1328,23 @@ public final class IdeServer {
         }
         if (path.equals("/api/file") && method.equals("GET")) {
             String rel = queryParam(query, "path");
+            if (sshSession != null) {
+                // v3.51.0: remote read via SFTP.
+                try {
+                    String rrel = SshRemote.rel(
+                        rel == null ? "" : rel);
+                    sendJson(out, "{\"path\":"
+                        + Json.quote(rrel) + ",\"content\":"
+                        + Json.quote(sshSession.readText(rrel))
+                        + "}");
+                } catch (SshRemote.SshError e) {
+                    sendJson(out, 400, sshErrorJson(e));
+                } catch (Exception e) {
+                    sendJson(out, 400, "{\"error\":"
+                        + Json.quote(msg(e)) + "}");
+                }
+                return;
+            }
             try {
                 File f = safe(rel);
                 sendJson(out, "{\"path\":" + Json.quote(rel) + ",\"content\":"
@@ -1121,6 +1367,17 @@ public final class IdeServer {
                 String lS = queryParam(query, "length");
                 if (oS != null) offset = Long.parseLong(oS);
                 if (lS != null) length = Long.parseLong(lS);
+                if (sshSession != null) {
+                    // v3.51.0: remote chunk via the
+                    // session's downloaded cache copy;
+                    // SshRemote returns the same JSON
+                    // shape as the local branch below.
+                    String rrel = SshRemote.rel(
+                        rel == null ? "" : rel);
+                    sendJson(out, sshSession.readChunkJson(
+                        rrel, offset, length));
+                    return;
+                }
                 File f = safe(rel);
                 if (!f.isFile()) {
                     sendJson(out, 404, "{\"error\":\"no such file\"}");
@@ -1269,6 +1526,28 @@ public final class IdeServer {
             return;
         }
         if (path.equals("/api/file") && method.equals("POST")) {
+            if (sshSession != null) {
+                // v3.51.0: remote save via SFTP (put to
+                // temp name, then rename over the
+                // target - see SshRemote.writeText).
+                try {
+                    Map<String, Object> sd = Json.obj(
+                        Json.parse(new String(body,
+                            StandardCharsets.UTF_8)));
+                    String srel = SshRemote.rel(
+                        Json.str(sd, "path", ""));
+                    sshSession.writeText(srel,
+                        Json.str(sd, "content", ""));
+                    sendJson(out, "{\"ok\":true,\"path\":"
+                        + Json.quote(srel) + "}");
+                } catch (SshRemote.SshError e) {
+                    sendJson(out, 400, sshErrorJson(e));
+                } catch (Exception e) {
+                    sendJson(out, 400, "{\"error\":"
+                        + Json.quote(msg(e)) + "}");
+                }
+                return;
+            }
             try {
                 Map<String, Object> d = Json.obj(Json.parse(
                     new String(body, StandardCharsets.UTF_8)));
@@ -1411,6 +1690,25 @@ public final class IdeServer {
             return;
         }
         if (path.equals("/api/dir") && method.equals("POST")) {
+            if (sshSession != null) {
+                // v3.51.0: remote mkdir via SFTP.
+                try {
+                    Map<String, Object> sd = Json.obj(
+                        Json.parse(new String(body,
+                            StandardCharsets.UTF_8)));
+                    String srel = SshRemote.rel(
+                        Json.str(sd, "path", ""));
+                    sshSession.mkdirP(srel);
+                    sendJson(out, "{\"ok\":true,\"path\":"
+                        + Json.quote(srel) + "}");
+                } catch (SshRemote.SshError e) {
+                    sendJson(out, 400, sshErrorJson(e));
+                } catch (Exception e) {
+                    sendJson(out, 400, "{\"error\":"
+                        + Json.quote(msg(e)) + "}");
+                }
+                return;
+            }
             try {
                 Map<String, Object> d = Json.obj(Json.parse(
                     new String(body, StandardCharsets.UTF_8)));
@@ -1426,6 +1724,27 @@ public final class IdeServer {
             return;
         }
         if (path.equals("/api/file/rename") && method.equals("POST")) {
+            if (sshSession != null) {
+                // v3.51.0: remote rename via SFTP.
+                try {
+                    Map<String, Object> sd = Json.obj(
+                        Json.parse(new String(body,
+                            StandardCharsets.UTF_8)));
+                    String sfrom = SshRemote.rel(
+                        Json.str(sd, "from", ""));
+                    String sto = SshRemote.rel(
+                        Json.str(sd, "to", ""));
+                    sshSession.rename(sfrom, sto);
+                    sendJson(out, "{\"ok\":true,\"path\":"
+                        + Json.quote(sto) + "}");
+                } catch (SshRemote.SshError e) {
+                    sendJson(out, 400, sshErrorJson(e));
+                } catch (Exception e) {
+                    sendJson(out, 400, "{\"error\":"
+                        + Json.quote(msg(e)) + "}");
+                }
+                return;
+            }
             try {
                 Map<String, Object> d = Json.obj(Json.parse(
                     new String(body, StandardCharsets.UTF_8)));
@@ -1843,6 +2162,29 @@ public final class IdeServer {
             return;
         }
         if (path.equals("/api/file/delete") && method.equals("POST")) {
+            if (sshSession != null) {
+                // v3.51.0: remote delete via SFTP.
+                try {
+                    Map<String, Object> sd = Json.obj(
+                        Json.parse(new String(body,
+                            StandardCharsets.UTF_8)));
+                    String srel = SshRemote.rel(
+                        Json.str(sd, "path", ""));
+                    if (srel.isEmpty())
+                        throw new SshRemote.SshError(
+                            "cannot delete the workspace "
+                            + "root", null);
+                    sshSession.delete(srel);
+                    sendJson(out, "{\"ok\":true,\"path\":"
+                        + Json.quote(srel) + "}");
+                } catch (SshRemote.SshError e) {
+                    sendJson(out, 400, sshErrorJson(e));
+                } catch (Exception e) {
+                    sendJson(out, 400, "{\"error\":"
+                        + Json.quote(msg(e)) + "}");
+                }
+                return;
+            }
             try {
                 Map<String, Object> d = Json.obj(Json.parse(
                     new String(body, StandardCharsets.UTF_8)));
@@ -1861,11 +2203,73 @@ public final class IdeServer {
         }
         if (path.equals("/api/workspace")) {
             if (method.equals("GET")) {
-                sendJson(out, "{\"workspace\":\"on-device\"}");
+                if (sshSession != null) {
+                    // v3.51.0: remote workspace info.
+                    sendJson(out, "{\"workspace\":"
+                        + Json.quote(sshSession.label())
+                        + ",\"remote\":true,\"ssh\":{"
+                        + "\"host\":"
+                        + Json.quote(sshSession.host)
+                        + ",\"port\":" + sshSession.port
+                        + ",\"user\":"
+                        + Json.quote(sshSession.user)
+                        + ",\"path\":"
+                        + Json.quote(sshSession.path)
+                        + ",\"auth\":"
+                        + Json.quote(sshSession.auth)
+                        + "},\"trusted\":false}");
+                } else {
+                    sendJson(out,
+                        "{\"workspace\":\"on-device\"}");
+                }
             } else {
                 sendJson(out, 400, "{\"error\":\"The workspace is fixed "
                     + "in the phone build - use Import/Export.\"}");
             }
+            return;
+        }
+        if (path.equals("/api/ssh/pubkey")
+                && method.equals("GET")) {
+            // v3.51.0: the app SSH public key (loopback
+            // only, like the desktop server).
+            if (!sshLoopback(s)) {
+                sendJson(out, 403, "{\"error\":"
+                    + "\"SSH setup is only available "
+                    + "on the host\"}");
+                return;
+            }
+            SshRemote probe = null;
+            try {
+                probe = newSshRemote("", 22, "", "/",
+                                     "key");
+                sendJson(out, "{\"pubkey\":"
+                    + Json.quote(probe.pubkey()) + "}");
+            } catch (SshRemote.SshError e) {
+                sendJson(out, 400, sshErrorJson(e));
+            } finally {
+                if (probe != null) probe.close();
+            }
+            return;
+        }
+        if (path.equals("/api/ssh/connect")
+                && method.equals("POST")) {
+            handleSshConnect(out, body, s);
+            return;
+        }
+        if (path.equals("/api/ssh/disconnect")
+                && method.equals("POST")) {
+            if (!sshLoopback(s)) {
+                sendJson(out, 403, "{\"error\":"
+                    + "\"SSH setup is only available "
+                    + "on the host\"}");
+                return;
+            }
+            if (sshSession != null) {
+                sshSession.close();
+                sshSession = null;
+            }
+            sendJson(out, "{\"ok\":true,"
+                + "\"workspace\":\"on-device\"}");
             return;
         }
         if (path.equals("/api/semsearch") && method.equals("POST")) {

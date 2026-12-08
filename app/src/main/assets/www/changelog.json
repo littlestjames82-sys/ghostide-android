@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.51.0",
+   "date": "Dec 8, 2026",
+   "goal": "SSH remote workspaces",
+   "summary": "SSH remote workspaces (Wave 4 opener). The workspace switcher gains \"Open remote folder (SSH)...\" on desktop and phone alike: host, port, user, remote folder, and auth by app key or per-session password. Both servers pre"
+  },
+  {
    "version": "3.50.0",
    "date": "Dec 8, 2026",
    "goal": "Ship-readiness audit",

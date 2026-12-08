@@ -34,6 +34,13 @@ final class GitTokenKeystore {
         return forFile(ctx, "pair-tokens.dat");
     }
 
+    /* v3.51.0: the SSH identity store (ssh-keys.dat) -
+       holds the app's generated private key and its
+       public half, encrypted exactly like git tokens. */
+    static GitTokenStore forSsh(Context ctx) {
+        return forFile(ctx, "ssh-keys.dat");
+    }
+
     private static GitTokenStore forFile(Context ctx,
             String name) {
         return new GitTokenStore(
