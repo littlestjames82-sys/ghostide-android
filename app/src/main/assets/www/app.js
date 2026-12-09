@@ -9560,6 +9560,7 @@ async function saveFile() {
   });
   pairNoteSaved();
   actRecord("edit", { f: currentFile });
+  tlNoteLanded();
   lspDidSave(currentFile);
   dirty = false;
   tabDirty.set(currentFile, false);
@@ -15484,7 +15485,7 @@ async function openTimeMachine(path) {
   $("tmFiles").textContent = "";
   await tmLoadFileLog(null);
 }
-async function openRepoTimeline() {
+async function openRepoTimeline(atHash) {
   if (sshRefuse()) return;
   tmState.mode = "repo";
   tmState.path = null;
@@ -15510,6 +15511,12 @@ async function openRepoTimeline() {
       return;
     }
     tmState.idx = 0;
+    if (atHash) {
+      const k = tmState.commits.findIndex(
+        (c) => c.hash === atHash
+      );
+      if (k >= 0) tmState.idx = k;
+    }
     await tmRender();
   } catch (e) {
     tmEmptyState("Could not reach the server.");
@@ -16456,6 +16463,7 @@ $("commitBtn").onclick = async () => {
     return;
   }
   actRecord("commit", {});
+  tlNoteLanded();
   $("commitMsg").value = "";
   addMsg("SYSTEM", "Committed: " + d.output);
   refreshGit();
@@ -21417,6 +21425,7 @@ var I18N = {
   toolSlice: { en: "Save slice as file", es: "Guardar recorte como archivo" },
   toolHistory: { en: "Local history", es: "Historial local" },
   toolTreeCkpts: { en: "\u{1F333} Tree checkpoints", es: "\u{1F333} Puntos de control del \xE1rbol" },
+  toolTimeline: { en: "\u{1F570} Activity timeline", es: "\u{1F570} L\xEDnea de tiempo de actividad" },
   toolRepoMap: { en: "Repo map", es: "Mapa del repositorio" },
   toolTests: { en: "Test runner", es: "Ejecutar pruebas" },
   toolDebug: { en: "Debug this file", es: "Depurar este archivo" },
@@ -24945,6 +24954,7 @@ var COMMANDS = [
   { title: "Code health", run: () => $("toolHealth").click() },
   { title: "Streaks & digest", run: () => $("toolStreaks").click() },
   { title: "Tree checkpoints", run: () => $("toolTreeCkpts").click() },
+  { title: "Activity timeline", run: () => $("toolTimeline").click() },
   { title: "Dev utilities", run: () => $("toolUtils").click() },
   { title: "Review changes (pre-commit)", run: () => $("gitReview").click() },
   { title: "Context lab", run: () => $("toolContext").click() },
@@ -25467,6 +25477,36 @@ $("toolTreeCkpts").onclick = () => {
   hideTools();
   openTreeCheckpointsPanel();
 };
+$("toolTimeline").onclick = () => {
+  hideTools();
+  openTimeline();
+};
+async function loadHistorySnapshotIntoEditor(path, ts) {
+  if (path !== currentFile) await openFile(path);
+  if (!view) return;
+  const p = pathParts(path);
+  let u = "/api/history/file?path=" + encodeURIComponent(p.rel) + "&ts=" + encodeURIComponent(ts);
+  if (p.qualified)
+    u += "&root=" + encodeURIComponent(p.root);
+  const rr = await fetch(u);
+  const dd = await rr.json();
+  if (dd.error) {
+    alert(dd.error);
+    return;
+  }
+  accepting = true;
+  view.dispatch({
+    changes: {
+      from: 0,
+      to: view.state.doc.length,
+      insert: dd.content
+    },
+    selection: { anchor: 0 }
+  });
+  accepting = false;
+  setSaveState("snapshot " + fmtSnapTs(ts) + " loaded - Save to keep it");
+  view.focus();
+}
 $("toolHistory").onclick = async () => {
   hideTools();
   if (!currentFile) {
@@ -25503,25 +25543,11 @@ $("toolHistory").onclick = async () => {
     const delta = !now ? "" : Math.abs(diff) < 1024 ? " \xB7 about the same size as now" : diff < 0 ? " \xB7 " + Math.round(-diff / 1024) + " KB smaller than now" : " \xB7 " + Math.round(diff / 1024) + " KB larger than now";
     row.textContent = "\u{1F558} " + fmtSnapTs(e.ts) + "  \xB7  " + Math.max(1, Math.round(e.size / 1024)) + " KB" + delta;
     row.onclick = async () => {
-      const rr = await fetch("/api/history/file?path=" + encodeURIComponent(currentFile) + "&ts=" + encodeURIComponent(e.ts));
-      const dd = await rr.json();
-      if (dd.error) {
-        alert(dd.error);
-        return;
-      }
-      accepting = true;
-      view.dispatch({
-        changes: {
-          from: 0,
-          to: view.state.doc.length,
-          insert: dd.content
-        },
-        selection: { anchor: 0 }
-      });
-      accepting = false;
+      await loadHistorySnapshotIntoEditor(
+        currentFile,
+        e.ts
+      );
       $("todoPanel").classList.add("hidden");
-      setSaveState("snapshot " + fmtSnapTs(e.ts) + " loaded - Save to keep it");
-      view.focus();
     };
     box.appendChild(row);
   }
@@ -26332,6 +26358,196 @@ window.__ghostTreeChkpt = {
   treeChkptSkippedNote,
   treeChkptEntryLine
 };
+var TL_KINDS = [
+  "edit",
+  "run",
+  "checkpoint",
+  "restore",
+  "commit",
+  "backup"
+];
+var TL_FILTERS = [
+  ["all", "All"],
+  ["edit", "Edits"],
+  ["run", "Agent runs"],
+  ["checkpoint", "Checkpoints"],
+  ["restore", "Restores"],
+  ["commit", "Commits"],
+  ["backup", "Backups"]
+];
+var TL_CAP = 400;
+var TL_SCHED_RE = /^ghostide-backup-sched-\d{8}-\d{6}\.ghostbak$/;
+function tlMs(iso) {
+  if (typeof iso === "number") return iso;
+  const t = Date.parse(iso || "");
+  return isNaN(t) ? 0 : t;
+}
+function tlKb(bytes) {
+  return Math.max(1, Math.round((bytes || 0) / 1024));
+}
+function tlSortEntries(entries) {
+  entries.sort((a, b) => b.at - a.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return entries;
+}
+function tlAssemble(src) {
+  src = src || {};
+  const entries = [];
+  const present = {
+    history: false,
+    checkpoints: false,
+    runs: false,
+    commits: false,
+    backups: false
+  };
+  for (const list of src.historyLists || []) {
+    if (!list || !Array.isArray(list.entries))
+      continue;
+    present.history = true;
+    for (const e of list.entries) {
+      const qualified = list.root && list.root !== "primary" ? list.root + "::" + e.path : e.path;
+      entries.push({
+        key: "edit:" + qualified + ":" + e.ts,
+        at: e.at || 0,
+        kind: "edit",
+        label: e.path,
+        detail: "Local History snapshot \xB7 " + tlKb(e.size) + " KB" + (list.root && list.root !== "primary" ? " \xB7 root: " + (list.rootName || list.root) : ""),
+        action: {
+          type: "history",
+          path: qualified,
+          ts: e.ts
+        },
+        actionLabel: "Load this version into the editor",
+        note: ""
+      });
+    }
+  }
+  if (src.checkpoints && Array.isArray(src.checkpoints.checkpoints)) {
+    present.checkpoints = true;
+    for (const ck of src.checkpoints.checkpoints) {
+      const isRestore = ck.label === "pre-restore";
+      entries.push({
+        key: "ckpt:" + ck.id,
+        at: tlMs(ck.createdAt),
+        kind: isRestore ? "restore" : "checkpoint",
+        label: isRestore ? "Pre-restore safety checkpoint" : ck.task || "Agent checkpoint",
+        detail: (ck.files || 0) + " file(s), " + tlKb(ck.bytes) + " KB" + (isRestore ? " \xB7 taken before a restore" : " \xB7 whole-workspace checkpoint"),
+        action: { type: "checkpoint", id: ck.id },
+        actionLabel: "Restore workspace to this checkpoint",
+        note: ""
+      });
+    }
+  }
+  if (src.runs && Array.isArray(src.runs.runs)) {
+    present.runs = true;
+    for (const run of src.runs.runs) {
+      const has = !!run.treeCheckpoint;
+      const first = String(run.task || "").split("\n")[0].trim();
+      entries.push({
+        key: "run:" + (run.id || ""),
+        at: tlMs(run.endedAt || run.startedAt),
+        kind: "run",
+        label: first || (run.mode === "plan" ? "Plan run" : "Agent run"),
+        detail: (run.mode === "plan" ? "Plan run" : "Agent run") + " \xB7 " + (run.outcome || "finished") + " \xB7 " + (run.files || 0) + " file(s) changed",
+        action: has ? {
+          type: "checkpoint",
+          id: run.treeCheckpoint
+        } : null,
+        actionLabel: has ? "Restore workspace to this checkpoint" : "",
+        note: has ? "" : "view only - " + (run.treeCheckpointSkipped === "too-large" ? "the tree checkpoint was skipped (workspace too large)" : "no tree checkpoint was taken for this run")
+      });
+    }
+  }
+  if (src.commits && Array.isArray(src.commits.commits)) {
+    present.commits = true;
+    for (const c of src.commits.commits) {
+      entries.push({
+        key: "commit:" + c.hash,
+        at: (c.date || 0) * 1e3,
+        kind: "commit",
+        label: c.subject || "(no subject)",
+        detail: "Commit " + String(c.hash || "").slice(0, 7) + (c.author ? " \xB7 " + c.author : ""),
+        action: {
+          type: "timemachine",
+          hash: c.hash
+        },
+        actionLabel: "Open in the time machine",
+        note: ""
+      });
+    }
+  }
+  if (src.files && Array.isArray(src.files.files)) {
+    present.backups = true;
+    for (const f of src.files.files) {
+      if (f.type !== "file") continue;
+      if (!f.path.startsWith("backups/") || !f.path.endsWith(".ghostbak")) continue;
+      const name = f.path.split("/").pop();
+      entries.push({
+        key: "backup:" + f.path,
+        at: f.mtime || 0,
+        kind: "backup",
+        label: name,
+        detail: "Encrypted backup \xB7 " + tlKb(f.size) + " KB" + (TL_SCHED_RE.test(name) ? " \xB7 scheduled" : ""),
+        action: { type: "backup", path: f.path },
+        actionLabel: "Restore this backup",
+        note: ""
+      });
+    }
+  }
+  tlSortEntries(entries);
+  const total = entries.length;
+  return {
+    entries: entries.slice(0, TL_CAP),
+    total,
+    present
+  };
+}
+function tlFilter(entries, kind) {
+  if (!kind || kind === "all")
+    return (entries || []).slice();
+  return (entries || []).filter(
+    (e) => e.kind === kind
+  );
+}
+function tlMergeEntries(oldList, newList) {
+  const byKey = /* @__PURE__ */ new Map();
+  for (const e of oldList || []) byKey.set(e.key, e);
+  for (const e of newList || []) byKey.set(e.key, e);
+  return tlSortEntries(
+    Array.from(byKey.values())
+  ).slice(0, TL_CAP);
+}
+function tlSourcesLine(present) {
+  const names = {
+    history: "Local History",
+    checkpoints: "tree checkpoints",
+    runs: "agent run records",
+    commits: "git commits",
+    backups: "backups"
+  };
+  const fed = [], missing = [];
+  for (const k of [
+    "history",
+    "checkpoints",
+    "runs",
+    "commits",
+    "backups"
+  ])
+    (present && present[k] ? fed : missing).push(names[k]);
+  let s = fed.length ? "Built from " + fed.join(", ") + "." : "No sources answered.";
+  if (missing.length)
+    s += " Not feeding this view here: " + missing.join(", ") + ".";
+  return s;
+}
+window.__ghostTimeline = {
+  TL_KINDS,
+  TL_FILTERS,
+  TL_CAP,
+  tlMs,
+  tlAssemble,
+  tlFilter,
+  tlMergeEntries,
+  tlSourcesLine
+};
 async function takeTreeCheckpoint(runId, task) {
   try {
     const d = await postJson(
@@ -26344,6 +26560,7 @@ async function takeTreeCheckpoint(runId, task) {
     );
     if (d && d.ok && d.checkpoint) {
       actRecord("checkpoint", {});
+      tlNoteLanded();
       return { id: d.checkpoint.id };
     }
     if (d && d.skipped)
@@ -26421,6 +26638,164 @@ async function openTreeCheckpointsPanel() {
     box.appendChild(rrow);
   }
   $("todoPanel").classList.remove("hidden");
+}
+var tlOpen = false;
+var tlFilterKind = "all";
+var tlEntries = [];
+var tlPresent = null;
+async function tlFetchSources() {
+  await ensureRoots();
+  const historyLists = [];
+  for (const root of rootsState) {
+    try {
+      const r = await fetch("/api/history/all" + (root.primary ? "" : "?root=" + encodeURIComponent(root.id)));
+      const d = await r.json();
+      if (d && Array.isArray(d.entries))
+        historyLists.push({
+          root: root.id,
+          rootName: root.name,
+          entries: d.entries
+        });
+    } catch (e) {
+    }
+  }
+  const grab = async (url) => {
+    try {
+      const r = await fetch(url);
+      return await r.json();
+    } catch (e) {
+      return null;
+    }
+  };
+  const parts = await Promise.all([
+    grab("/api/checkpoints"),
+    grab("/api/agent-runs"),
+    grab("/api/git/log?full=1"),
+    grab("/api/files")
+  ]);
+  return {
+    historyLists,
+    checkpoints: parts[0],
+    runs: parts[1],
+    commits: parts[2],
+    files: parts[3]
+  };
+}
+var TL_ICONS = {
+  edit: "\u{1F58A}",
+  run: "\u{1F916}",
+  checkpoint: "\u{1F333}",
+  restore: "\u21A9",
+  commit: "\u{1F516}",
+  backup: "\u{1F510}"
+};
+function tlRender() {
+  const box = $("todoResults");
+  while (box.firstChild) box.removeChild(box.firstChild);
+  const src = document.createElement("div");
+  src.className = "dim";
+  src.textContent = tlSourcesLine(tlPresent) + " Rollback goes through the flow that owns each record - nothing here rewrites git history or stitches a tree together from different times.";
+  box.appendChild(src);
+  const chips = document.createElement("div");
+  chips.className = "row";
+  for (const [kind, label] of TL_FILTERS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label + (kind === tlFilterKind ? " \u2713" : "");
+    b.onclick = () => {
+      tlFilterKind = kind;
+      tlRender();
+    };
+    chips.appendChild(b);
+  }
+  box.appendChild(chips);
+  const shown = tlFilter(tlEntries, tlFilterKind);
+  if (!shown.length) {
+    const el = document.createElement("div");
+    el.className = "dim";
+    el.textContent = tlEntries.length ? "Nothing of this kind yet." : "Nothing recorded yet. Saves, agent runs, checkpoints, commits and backups will appear here as they happen.";
+    box.appendChild(el);
+    return;
+  }
+  for (const e of shown) {
+    const row = document.createElement("div");
+    row.className = "findRow";
+    row.textContent = (TL_ICONS[e.kind] || "\xB7") + " " + (e.at ? new Date(e.at).toLocaleString() : "unknown time") + " - " + e.label;
+    box.appendChild(row);
+    const det = document.createElement("div");
+    det.className = "dim";
+    det.textContent = "   " + e.detail;
+    box.appendChild(det);
+    if (e.action) {
+      const arow = document.createElement("div");
+      arow.className = "findRow";
+      arow.textContent = "   \u21A9 " + e.actionLabel;
+      arow.onclick = () => tlDoAction(e);
+      box.appendChild(arow);
+    } else if (e.note) {
+      const nrow = document.createElement("div");
+      nrow.className = "dim";
+      nrow.textContent = "   " + e.note;
+      box.appendChild(nrow);
+    }
+  }
+}
+async function tlDoAction(entry) {
+  const a = entry.action;
+  if (!a) return;
+  if (a.type === "history") {
+    $("todoPanel").classList.add("hidden");
+    tlOpen = false;
+    await loadHistorySnapshotIntoEditor(a.path, a.ts);
+  } else if (a.type === "checkpoint") {
+    $("todoPanel").classList.add("hidden");
+    tlOpen = false;
+    await restoreTreeCheckpointById(a.id);
+  } else if (a.type === "timemachine") {
+    $("todoPanel").classList.add("hidden");
+    tlOpen = false;
+    await openRepoTimeline(a.hash);
+  } else if (a.type === "backup") {
+    await restoreBackupFlow(a.path);
+  }
+}
+async function openTimeline() {
+  if (sshRefuse()) return;
+  hideTools();
+  tlOpen = true;
+  tlFilterKind = "all";
+  $("todoTitle").textContent = "\u{1F570} Activity timeline";
+  const box = $("todoResults");
+  while (box.firstChild) box.removeChild(box.firstChild);
+  const wait = document.createElement("div");
+  wait.className = "dim";
+  wait.textContent = "Loading\u2026";
+  box.appendChild(wait);
+  $("todoPanel").classList.remove("hidden");
+  const built = tlAssemble(await tlFetchSources());
+  tlEntries = built.entries;
+  tlPresent = built.present;
+  tlRender();
+}
+async function tlRefresh() {
+  try {
+    const built = tlAssemble(await tlFetchSources());
+    tlEntries = tlMergeEntries(
+      tlEntries,
+      built.entries
+    );
+    tlPresent = built.present;
+    tlRender();
+  } catch (e) {
+  }
+}
+function tlNoteLanded() {
+  if (!tlOpen) return;
+  const panel = $("todoPanel");
+  if (!panel || panel.classList.contains("hidden"))
+    return;
+  if ($("todoTitle").textContent !== "\u{1F570} Activity timeline") return;
+  tlRefresh();
 }
 var TASK_SCHEMA = "ghostide.task";
 var TASK_SCHEMA_VERSION = 1;
@@ -26580,6 +26955,7 @@ function postRunRecord(fields) {
       outcome: rec.outcome,
       mode: rec.mode
     });
+    tlNoteLanded();
     postJson("/api/agent-runs", rec).catch(() => {
     });
     const task = buildTaskRecordFromRun(rec, {
@@ -39576,6 +39952,41 @@ async function pwaApplyPlan(box) {
   }
 }
 $("toolPwa").onclick = openPwaWizard;
+async function restoreBackupFlow(p) {
+  const pw = prompt("Passphrase for this backup:");
+  if (!pw) return;
+  const ins = await postJson(
+    "/api/backup/inspect",
+    { path: p, passphrase: pw }
+  );
+  if (ins.error) {
+    alert(ins.error);
+    return;
+  }
+  const kb = Math.max(1, Math.round(ins.bytes / 1024));
+  if (!confirm("Restore " + p + "?\nBackup from " + (ins.created || "unknown date") + (ins.appVersion ? " - made by GhostIDE " + ins.appVersion : "") + " - " + ins.files + " files, " + kb + " KB, format v" + ins.version + ". Files with the same names are overwritten.")) return;
+  const d = await postJson(
+    "/api/backup/restore",
+    { path: p, passphrase: pw }
+  );
+  if (d.error) {
+    alert(d.error);
+    return;
+  }
+  if (sbIsSchedName(p.split("/").pop())) {
+    try {
+      await postJson(
+        "/api/backup/schedule",
+        { action: "drill", path: p }
+      );
+    } catch (e) {
+    }
+  }
+  addMsg("SYSTEM", "\u{1F510} Restored " + d.files + " files (" + d.bytes + " bytes) from " + p + ".");
+  $("todoPanel").classList.add("hidden");
+  tlOpen = false;
+  await loadFiles();
+}
 async function openBackup() {
   hideTools();
   $("todoTitle").textContent = "Encrypted backup";
@@ -39610,6 +40021,7 @@ async function openBackup() {
       return;
     }
     actRecord("backup", { f: d.path || "" });
+    tlNoteLanded();
     addMsg("SYSTEM", "\u{1F510} Backup created: " + d.path + " (" + d.files + " files, " + Math.round(d.size / 1024) + " KB). Move it off this device to finish the job.");
     openBackup();
   };
@@ -39631,40 +40043,7 @@ async function openBackup() {
     const row = document.createElement("div");
     row.className = "findRow";
     row.textContent = "\u21A9 Restore " + p + (sbIsSchedName(p.split("/").pop()) ? " \xB7 scheduled" : "");
-    row.onclick = async () => {
-      const pw = prompt("Passphrase for this backup:");
-      if (!pw) return;
-      const ins = await postJson(
-        "/api/backup/inspect",
-        { path: p, passphrase: pw }
-      );
-      if (ins.error) {
-        alert(ins.error);
-        return;
-      }
-      const kb = Math.max(1, Math.round(ins.bytes / 1024));
-      if (!confirm("Restore " + p + "?\nBackup from " + (ins.created || "unknown date") + (ins.appVersion ? " - made by GhostIDE " + ins.appVersion : "") + " - " + ins.files + " files, " + kb + " KB, format v" + ins.version + ". Files with the same names are overwritten.")) return;
-      const d = await postJson(
-        "/api/backup/restore",
-        { path: p, passphrase: pw }
-      );
-      if (d.error) {
-        alert(d.error);
-        return;
-      }
-      if (sbIsSchedName(p.split("/").pop())) {
-        try {
-          await postJson(
-            "/api/backup/schedule",
-            { action: "drill", path: p }
-          );
-        } catch (e) {
-        }
-      }
-      addMsg("SYSTEM", "\u{1F510} Restored " + d.files + " files (" + d.bytes + " bytes) from " + p + ".");
-      $("todoPanel").classList.add("hidden");
-      await loadFiles();
-    };
+    row.onclick = () => restoreBackupFlow(p);
     box.appendChild(row);
   }
   await renderSchedBackup(box);

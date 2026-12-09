@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.64.0";
+    static final String VERSION = "3.65.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -1857,6 +1857,67 @@ public final class IdeServer {
             }
             b.append("]}");
             sendJson(out, b.toString());
+            return;
+        }
+        if (path.equals("/api/history/all")) {
+            // v3.65.0: the activity timeline's edit
+            // source - every Local History snapshot in
+            // one root, newest first (see the desktop
+            // _history_all). Read-only; absent from
+            // sshAllowed like the other history
+            // routes, so it refuses while an SSH
+            // workspace is active.
+            try {
+                File base = rootBase(queryParam(query, "root"));
+                File hroot = new File(base, ".ghostide-history");
+                List<File> snaps = new ArrayList<>();
+                collectSnaps(hroot, snaps);
+                Collections.sort(snaps,
+                    new java.util.Comparator<File>() {
+                        public int compare(File a, File b) {
+                            return Long.compare(
+                                b.lastModified(),
+                                a.lastModified());
+                        }
+                    });
+                StringBuilder b = new StringBuilder(
+                    "{\"entries\":[");
+                int n = 0;
+                for (File snap : snaps) {
+                    if (n >= 500) break;
+                    String nm = snap.getName();
+                    String stem = nm.substring(
+                        0, nm.length() - 5);
+                    int dot = stem.lastIndexOf('.');
+                    if (dot < 0) continue;
+                    String ts = stem.substring(dot + 1);
+                    if (!ts.matches("[0-9-]+")) continue;
+                    String fname = stem.substring(0, dot);
+                    String rel = hroot.toPath().relativize(
+                        snap.getParentFile().toPath())
+                        .toString();
+                    String pth = (rel.isEmpty()
+                        || rel.equals("."))
+                        ? fname
+                        : rel + "/" + fname;
+                    if (n > 0) b.append(',');
+                    b.append("{\"path\":")
+                     .append(Json.quote(pth))
+                     .append(",\"ts\":")
+                     .append(Json.quote(ts))
+                     .append(",\"size\":")
+                     .append(snap.length())
+                     .append(",\"at\":")
+                     .append(snap.lastModified())
+                     .append('}');
+                    n++;
+                }
+                b.append("]}");
+                sendJson(out, b.toString());
+            } catch (Exception e) {
+                sendJson(out, 400, "{\"error\":"
+                    + Json.quote(msg(e)) + "}");
+            }
             return;
         }
         if (path.equals("/api/history")) {
@@ -9843,6 +9904,23 @@ public final class IdeServer {
                 walk(root, k, out);
             } else {
                 out.add(rel);
+            }
+        }
+    }
+
+    // v3.65.0: collect every .snap file under a
+    // .ghostide-history tree (the /api/history/all
+    // listing). Unlike walk(), dot names are the
+    // point here - the history tree is all dot
+    // folders and snapshot files.
+    private void collectSnaps(File dir, List<File> out) {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            if (k.isDirectory()) {
+                collectSnaps(k, out);
+            } else if (k.getName().endsWith(".snap")) {
+                out.add(k);
             }
         }
     }

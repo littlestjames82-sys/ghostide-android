@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.65.0",
+   "date": "Dec 9, 2026",
+   "goal": "Global activity timeline with rollback",
+   "summary": "Wave 5 (first build). Audit (the evidence the design hangs on): the app already keeps five undoable/observable universes - CodeMirror's per-buffer editor undo (session-only, no record), Local History (per-file server sna"
+  },
+  {
    "version": "3.64.0",
    "date": "Dec 8, 2026",
    "goal": "Demo maker",
