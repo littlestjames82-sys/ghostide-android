@@ -242,6 +242,25 @@ main { flex: 1; display: flex; min-height: 0; }
   white-space: nowrap;
 }
 .psMissing .psName { text-decoration: line-through; }
+/* v3.71.0: workspace health glance card (top of
+   the Tools panel) + its rows. */
+#glanceCard {
+  border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 10px; margin: 8px 0;
+}
+#glanceCard h4 { margin: 2px 0 6px; }
+.glRow { padding: 4px 2px; cursor: pointer; }
+.glTop {
+  display: flex; justify-content: space-between;
+  gap: 8px;
+}
+.glLab { font-weight: 600; }
+.glVal { text-align: right; overflow-wrap: anywhere; }
+.glDet { font-size: 11px; margin-top: 1px; }
+.glBig {
+  display: flex; justify-content: space-between;
+  gap: 8px; padding-left: 14px; font-size: 12px;
+}
 .psSub {
   font-size: 11px; color: var(--ink-faint);
   white-space: nowrap; overflow: hidden;

@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.71.0",
+   "date": "Dec 9, 2026",
+   "goal": "Workspace health glance",
+   "summary": "Wave 5. Audit (the evidence the design hangs on): every glance row maps to a record the app already keeps, and the scoping was checked per row. Tests: localStorage ghostide.lastTests, written by noteTestRun - a SESSION-G"
+  },
+  {
    "version": "3.70.0",
    "date": "Dec 9, 2026",
    "goal": "Template gallery (living)",
