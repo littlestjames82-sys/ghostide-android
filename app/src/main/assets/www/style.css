@@ -225,6 +225,33 @@ main { flex: 1; display: flex; min-height: 0; }
   border-radius: 6px; padding: 8px 10px; font-size: 14px;
 }
 #quickList { max-height: 46vh; overflow-y: auto; }
+/* v3.66.0: the project switcher mode of the quick
+   panel - scoring footer, two-line project rows with
+   pin / remove actions, and the missing-folder state. */
+#quickFooter {
+  font-size: 11px; color: var(--ink-faint);
+  padding: 2px 4px 0;
+}
+#quickFooter.hidden { display: none; }
+.psRow { white-space: normal; padding: 6px; }
+.psRow.psSel { background: var(--raise-2); }
+.psTop { display: flex; align-items: center; gap: 8px; }
+.psName {
+  font-weight: 600; flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.psMissing .psName { text-decoration: line-through; }
+.psSub {
+  font-size: 11px; color: var(--ink-faint);
+  white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; margin-top: 2px;
+}
+.psBtn { font-size: 11px; padding: 4px 8px; min-height: 32px; }
+@media (pointer: coarse) {
+  .psRow { min-height: 44px; }
+  .psBtn { min-height: 40px; }
+}
 #clearChatBtn {
   margin-top: 8px; padding: 4px 10px; font-size: 12px;
   align-self: flex-start;

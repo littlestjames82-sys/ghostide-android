@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.66.0",
+   "date": "Dec 9, 2026",
+   "goal": "Smart project switcher",
+   "summary": "Wave 5. Audit (the evidence the design hangs on): the canonical recents store is wsRecents - an array of workspace labels (a folder path, \"on-device\", or an ssh:// label), most recent first, capped at 6, persisted in loc"
+  },
+  {
    "version": "3.65.0",
    "date": "Dec 9, 2026",
    "goal": "Global activity timeline with rollback",
