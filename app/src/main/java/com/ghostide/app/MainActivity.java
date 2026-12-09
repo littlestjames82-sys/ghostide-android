@@ -160,6 +160,25 @@ public class MainActivity extends Activity {
     private int snapTicketSeq = 0;
     private boolean snapBusy = false;
     private WebView snapView;
+    /* v3.64.0: the demo recording session. One live
+       session at a time: a hidden WebView of the
+       preview, drawn to a PNG frame at the session
+       interval. Frames queue here as DemoSupport
+       JSON; the page pulls them one at a time with
+       takeDemoFrame(ticket) and the terminal done
+       JSON once the queue drains. All session state
+       is guarded by demoLock. */
+    private final Object demoLock = new Object();
+    private int demoTicketSeq = 0;
+    private int demoGen = 0;
+    private int demoTicket = -1;
+    private boolean demoBusy = false;
+    private boolean demoStopAsked = false;
+    private boolean demoFinished = false;
+    private String demoDoneJson = null;
+    private final java.util.Queue<String> demoFrames =
+        new java.util.LinkedList<>();
+    private WebView demoView;
     private final Handler uiHandler = new Handler();
     private Runnable downloadPoll;
 
@@ -1606,6 +1625,214 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean demoIsBusy() {
+        synchronized (demoLock) {
+            return demoBusy;
+        }
+    }
+
+    /* v3.64.0: end the demo session - destroy the
+       view, publish the terminal JSON. The frames
+       already queued stay queued; the page drains
+       them before it reads the done JSON. */
+    private void finishDemoSession(final String doneJson) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (demoView != null) {
+                    try { demoView.stopLoading(); }
+                    catch (Exception ignored) {}
+                    try { demoView.destroy(); }
+                    catch (Exception ignored) {}
+                    demoView = null;
+                }
+                synchronized (demoLock) {
+                    demoBusy = false;
+                    demoFinished = true;
+                    demoDoneJson = doneJson;
+                }
+            }
+        });
+    }
+
+    /* v3.64.0: one demo recording session, on the UI
+       thread. ONE hidden WebView of the preview is
+       kept alive for the whole clip (a fresh view
+       per frame would reload the page every time
+       and show the same post-load moment forever)
+       and drawn to a PNG at the session interval.
+       The view is measured/laid out once at the
+       requested size and never attached to the
+       window. Frames carry their real elapsed time;
+       a draw that overruns the interval simply makes
+       the next frame late, and the done JSON says
+       how the session ended. */
+    private void startDemoSession(final int ticket,
+            final String url, final int w, final int h,
+            final int settleMs, final int intervalMs,
+            final int maxFrames) {
+        final int gen;
+        synchronized (demoLock) {
+            gen = ++demoGen;
+        }
+        final boolean[] loaded = { false };
+        final int[] frameIndex = { 0 };
+        final long[] totalBytes = { 0 };
+        final long[] firstFrameAt = { 0 };
+        try {
+            final WebView wv = new WebView(this);
+            demoView = wv;
+            WebSettings ws = wv.getSettings();
+            ws.setJavaScriptEnabled(true);
+            ws.setDomStorageEnabled(true);
+            ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
+            float density = getResources()
+                .getDisplayMetrics().density;
+            wv.setInitialScale(
+                SnapshotSupport.scalePercent(density));
+            wv.measure(
+                View.MeasureSpec.makeMeasureSpec(w,
+                    View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h,
+                    View.MeasureSpec.EXACTLY));
+            wv.layout(0, 0, w, h);
+            wv.setWebViewClient(new WebViewClient() {
+                @Override
+                public void onPageFinished(WebView view,
+                        String u) {
+                    if (loaded[0]) return;
+                    loaded[0] = true;
+                    uiHandler.postDelayed(new Runnable() {
+                        @Override public void run() {
+                            drawDemoFrame(ticket, gen,
+                                wv, w, h, intervalMs,
+                                maxFrames, frameIndex,
+                                totalBytes, firstFrameAt);
+                        }
+                    }, settleMs);
+                }
+
+                @Override
+                public void onReceivedError(WebView view,
+                        int code, String desc,
+                        String failingUrl) {
+                    if (loaded[0]) return;
+                    loaded[0] = true;
+                    finishDemoSession(
+                        DemoSupport.doneJson(0, true,
+                            "the page failed to load: "
+                            + desc));
+                }
+            });
+            uiHandler.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (!loaded[0]) {
+                        loaded[0] = true;
+                        finishDemoSession(
+                            DemoSupport.doneJson(0, true,
+                                "the page did not finish "
+                                + "loading in "
+                                + (SnapshotSupport
+                                    .LOAD_TIMEOUT_MS
+                                    / 1000)
+                                + " seconds"));
+                    }
+                }
+            }, SnapshotSupport.LOAD_TIMEOUT_MS);
+            wv.loadUrl(url);
+        } catch (Exception e) {
+            finishDemoSession(DemoSupport.doneJson(
+                0, true, "recording failed: "
+                + e.getMessage()));
+        }
+    }
+
+    private void drawDemoFrame(final int ticket,
+            final int gen, final WebView wv,
+            final int w, final int h,
+            final int intervalMs, final int maxFrames,
+            final int[] frameIndex,
+            final long[] totalBytes,
+            final long[] firstFrameAt) {
+        synchronized (demoLock) {
+            if (gen != demoGen || demoFinished) return;
+        }
+        final long tickStart =
+            android.os.SystemClock.uptimeMillis();
+        boolean stop = false;
+        String error = null;
+        try {
+            android.graphics.Bitmap bmp =
+                android.graphics.Bitmap.createBitmap(
+                    w, h,
+                    android.graphics.Bitmap.Config
+                        .ARGB_8888);
+            android.graphics.Canvas canvas =
+                new android.graphics.Canvas(bmp);
+            wv.draw(canvas);
+            java.io.ByteArrayOutputStream bos =
+                new java.io.ByteArrayOutputStream();
+            bmp.compress(
+                android.graphics.Bitmap.CompressFormat
+                    .PNG, 100, bos);
+            bmp.recycle();
+            byte[] png = bos.toByteArray();
+            if (!SnapshotSupport.pngSizeOk(
+                    png.length)) {
+                error = "a frame exceeded the "
+                    + "capture size cap (" + png.length
+                    + " bytes)";
+                stop = true;
+            } else {
+                if (frameIndex[0] == 0)
+                    firstFrameAt[0] = tickStart;
+                long elapsed = tickStart
+                    - firstFrameAt[0];
+                totalBytes[0] += png.length;
+                String json = DemoSupport.frameJson(
+                    frameIndex[0], elapsed,
+                    android.util.Base64.encodeToString(
+                        png,
+                        android.util.Base64.NO_WRAP));
+                synchronized (demoLock) {
+                    demoFrames.add(json);
+                }
+                frameIndex[0]++;
+                if (frameIndex[0] >= maxFrames) {
+                    stop = true;
+                } else if (DemoSupport.budgetExceeded(
+                        totalBytes[0])) {
+                    error = "the frames reached the "
+                        + "7 MB storage limit";
+                    stop = true;
+                }
+            }
+        } catch (Exception e) {
+            error = "recording failed: "
+                + e.getMessage();
+            stop = true;
+        }
+        synchronized (demoLock) {
+            if (demoStopAsked) stop = true;
+        }
+        if (stop) {
+            boolean partial = error != null
+                || frameIndex[0] < maxFrames;
+            finishDemoSession(DemoSupport.doneJson(
+                frameIndex[0], partial, error));
+            return;
+        }
+        long spent = android.os.SystemClock
+            .uptimeMillis() - tickStart;
+        long wait = Math.max(0, intervalMs - spent);
+        uiHandler.postDelayed(new Runnable() {
+            @Override public void run() {
+                drawDemoFrame(ticket, gen, wv, w, h,
+                    intervalMs, maxFrames, frameIndex,
+                    totalBytes, firstFrameAt);
+            }
+        }, wait);
+    }
+
     public class NativeBridge {
         /* Roadmap G40: the OS thermal status (0 none ..
            6 shutdown), or -1 where unavailable. Read by
@@ -1793,7 +2020,7 @@ public class MainActivity extends Activity {
                 return ticket;
             }
             synchronized (snapResults) {
-                if (snapBusy) {
+                if (snapBusy || demoIsBusy()) {
                     storeSnapResult(ticket,
                         SnapshotSupport.resultError(
                             "a capture is already "
@@ -1823,6 +2050,98 @@ public class MainActivity extends Activity {
             synchronized (snapResults) {
                 String r = snapResults.remove(ticket);
                 return r == null ? "" : r;
+            }
+        }
+
+        /**
+         * v3.64.0: start a demo recording session of
+         * the on-device preview. Returns a ticket at
+         * once; the page pulls frames with
+         * takeDemoFrame(ticket) and the terminal
+         * DemoSupport done JSON once they drain. The
+         * rules (loopback-only URL, size bounds,
+         * settle clamp, interval/frame bounds, PNG
+         * budget) are DemoSupport's + SnapshotSupport's,
+         * pinned by DmTest. Only one capture of any
+         * kind runs at a time: a busy snapshot or
+         * demo session answers with a done JSON
+         * carrying the busy reason.
+         */
+        @android.webkit.JavascriptInterface
+        public int startDemoCapture(final String url,
+                final int w, final int h,
+                final int settleMs,
+                final int intervalMs,
+                final int maxFrames) {
+            final int ticket;
+            synchronized (demoLock) {
+                ticket = ++demoTicketSeq;
+            }
+            String bad = DemoSupport.validateSession(
+                url, w, h, intervalMs, maxFrames);
+            boolean snapRunning;
+            synchronized (snapResults) {
+                snapRunning = snapBusy;
+            }
+            synchronized (demoLock) {
+                demoTicket = ticket;
+                demoFrames.clear();
+                demoStopAsked = false;
+                if (bad != null || demoBusy
+                        || snapRunning) {
+                    demoFinished = true;
+                    demoDoneJson = DemoSupport.doneJson(
+                        0, true, bad != null ? bad
+                        : "a capture is already "
+                            + "running");
+                    return ticket;
+                }
+                demoBusy = true;
+                demoFinished = false;
+                demoDoneJson = null;
+            }
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    startDemoSession(ticket, url, w, h,
+                        SnapshotSupport.clampSettle(
+                            settleMs),
+                        intervalMs, maxFrames);
+                }
+            });
+            return ticket;
+        }
+
+        /**
+         * v3.64.0: the next frame of a demo session
+         * (DemoSupport.frameJson), the terminal done
+         * JSON once the queue has drained, or ""
+         * while the session is still recording with
+         * no frame waiting.
+         */
+        @android.webkit.JavascriptInterface
+        public String takeDemoFrame(int ticket) {
+            synchronized (demoLock) {
+                if (ticket != demoTicket)
+                    return DemoSupport.doneJson(0, true,
+                        "unknown demo session");
+                String f = demoFrames.poll();
+                if (f != null) return f;
+                if (demoFinished && demoDoneJson != null)
+                    return demoDoneJson;
+                return "";
+            }
+        }
+
+        /**
+         * v3.64.0: ask the running demo session to
+         * finish with the frames it already holds
+         * (the done JSON reports them as partial).
+         */
+        @android.webkit.JavascriptInterface
+        public void stopDemoCapture(int ticket) {
+            synchronized (demoLock) {
+                if (ticket == demoTicket)
+                    demoStopAsked = true;
             }
         }
 

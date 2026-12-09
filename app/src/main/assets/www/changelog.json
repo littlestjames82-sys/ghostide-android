@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.64.0",
+   "date": "Dec 8, 2026",
+   "goal": "Demo maker",
+   "summary": "Wave 4 (last build). Audit (the evidence the design hangs on): the 3.60 snapshot capture creates a FRESH hidden WebView per call (LOAD_NO_CACHE), waits for onPageFinished + a settle (clamped to 10 s), draws ONCE and dest"
+  },
+  {
    "version": "3.63.0",
    "date": "Dec 8, 2026",
    "goal": "Rubber-duck voice mode",

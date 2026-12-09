@@ -12250,6 +12250,506 @@ try {
   };
 } catch (e) {
 }
+var DEMO_DIR = "demos";
+var DEMO_VIEWPORTS = [
+  { w: 360, h: 640, label: "360 x 640 (phone)" },
+  { w: 768, h: 1024, label: "768 x 1024 (tablet)" },
+  { w: 1280, h: 800, label: "1280 x 800 (desktop)" }
+];
+var DEMO_DURATIONS = [5, 10, 15, 20, 30];
+var DEMO_FPS_STEPS = [
+  { fps: 4, intervalMs: 250 },
+  { fps: 2, intervalMs: 500 },
+  { fps: 1, intervalMs: 1e3 },
+  { fps: 0.5, intervalMs: 2e3 }
+];
+var DEMO_SETTLES = [0, 500, 1500, 3e3];
+var DEMO_MAX_FRAMES = 120;
+var DEMO_PIXEL_BUDGET = 24e6;
+var DEMO_GIF_CAP = 6e6;
+function demoPlan(durationSec, intervalMs, w, h) {
+  const wanted = Math.floor(
+    durationSec * 1e3 / intervalMs
+  ) + 1;
+  let frames = wanted;
+  let cappedBy = "";
+  if (frames > DEMO_MAX_FRAMES) {
+    frames = DEMO_MAX_FRAMES;
+    cappedBy = "frame limit";
+  }
+  const byPixels = Math.max(2, Math.floor(
+    DEMO_PIXEL_BUDGET / (w * h)
+  ));
+  if (frames > byPixels) {
+    frames = byPixels;
+    cappedBy = "pixel budget";
+  }
+  return {
+    wanted,
+    frames,
+    capped: frames < wanted,
+    cappedBy,
+    spanMs: (frames - 1) * intervalMs
+  };
+}
+function demoDelaysCs(timesMs, intervalMs) {
+  const out = [];
+  for (let i = 0; i < timesMs.length; i++) {
+    let d;
+    if (i + 1 < timesMs.length)
+      d = Math.round((timesMs[i + 1] - timesMs[i]) / 10);
+    else d = Math.round(intervalMs / 10);
+    if (d < 2) d = 2;
+    if (d > 65535) d = 65535;
+    out.push(d);
+  }
+  return out;
+}
+function demoPixelsEqual(a, b) {
+  if (!a || !b || a.width !== b.width || a.height !== b.height || a.data.length !== b.data.length)
+    return false;
+  for (let i = 0; i < a.data.length; i++)
+    if (a.data[i] !== b.data[i]) return false;
+  return true;
+}
+function demoComposite(data, i) {
+  const a = data[i + 3] / 255;
+  const inv = 255 * (1 - a);
+  return [
+    Math.round(data[i] * a + inv),
+    Math.round(data[i + 1] * a + inv),
+    Math.round(data[i + 2] * a + inv)
+  ];
+}
+function demoMedianCut(samples, maxColors) {
+  let boxes = [samples.slice()];
+  while (boxes.length < maxColors) {
+    let bi = -1, bRange = 0, bCh = 0;
+    for (let i = 0; i < boxes.length; i++) {
+      const box2 = boxes[i];
+      if (box2.length < 2) continue;
+      const mn = [255, 255, 255];
+      const mx = [0, 0, 0];
+      for (const c of box2)
+        for (let ch = 0; ch < 3; ch++) {
+          if (c[ch] < mn[ch]) mn[ch] = c[ch];
+          if (c[ch] > mx[ch]) mx[ch] = c[ch];
+        }
+      for (let ch = 0; ch < 3; ch++) {
+        const r = mx[ch] - mn[ch];
+        if (r > bRange) {
+          bRange = r;
+          bi = i;
+          bCh = ch;
+        }
+      }
+    }
+    if (bi < 0 || bRange <= 0) break;
+    const box = boxes[bi].slice().sort((a, b) => a[bCh] - b[bCh]);
+    const mid = box.length >> 1;
+    boxes.splice(
+      bi,
+      1,
+      box.slice(0, mid),
+      box.slice(mid)
+    );
+  }
+  return boxes.map((box) => {
+    let r = 0, g = 0, b = 0;
+    for (const c of box) {
+      r += c[0];
+      g += c[1];
+      b += c[2];
+    }
+    const n = Math.max(1, box.length);
+    return [
+      Math.round(r / n),
+      Math.round(g / n),
+      Math.round(b / n)
+    ];
+  });
+}
+function demoNearest(palette, c) {
+  let best = 0, bestD = Infinity;
+  for (let i = 0; i < palette.length; i++) {
+    const dr = c[0] - palette[i][0];
+    const dg = c[1] - palette[i][1];
+    const db = c[2] - palette[i][2];
+    const d = dr * dr + dg * dg + db * db;
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
+}
+function demoQuantizeFrame(img) {
+  const total = img.width * img.height;
+  const stride = Math.max(
+    1,
+    Math.floor(total / 16384)
+  );
+  const samples = [];
+  for (let p = 0; p < total; p += stride)
+    samples.push(demoComposite(img.data, p * 4));
+  const palette = demoMedianCut(samples, 256);
+  const cache2 = /* @__PURE__ */ new Map();
+  const indices = new Uint8Array(total);
+  for (let p = 0; p < total; p++) {
+    const c = demoComposite(img.data, p * 4);
+    const key = c[0] << 16 | c[1] << 8 | c[2];
+    let idx = cache2.get(key);
+    if (idx === void 0) {
+      idx = demoNearest(palette, c);
+      cache2.set(key, idx);
+    }
+    indices[p] = idx;
+  }
+  return { palette, indices };
+}
+function demoLzwEncode(indices, minCodeSize) {
+  const clearCode = 1 << minCodeSize;
+  const eoiCode = clearCode + 1;
+  let nBits = minCodeSize + 1;
+  let widthLimit = 1 << nBits;
+  let freeEnt = eoiCode + 1;
+  const table = /* @__PURE__ */ new Map();
+  const bytes = [];
+  let cur = 0, curBits = 0;
+  const emit = (code) => {
+    cur |= code << curBits;
+    curBits += nBits;
+    while (curBits >= 8) {
+      bytes.push(cur & 255);
+      cur >>= 8;
+      curBits -= 8;
+    }
+  };
+  emit(clearCode);
+  let ent = indices[0];
+  for (let i = 1; i < indices.length; i++) {
+    const k = indices[i];
+    const key = ent << 8 | k;
+    const found = table.get(key);
+    if (found !== void 0) {
+      ent = found;
+      continue;
+    }
+    emit(ent);
+    if (freeEnt < 4096) {
+      table.set(key, freeEnt++);
+      if (freeEnt > widthLimit && nBits < 12) {
+        nBits++;
+        widthLimit = 1 << nBits;
+      }
+    } else {
+      emit(clearCode);
+      table.clear();
+      freeEnt = eoiCode + 1;
+      nBits = minCodeSize + 1;
+      widthLimit = 1 << nBits;
+    }
+    ent = k;
+  }
+  emit(ent);
+  emit(eoiCode);
+  if (curBits > 0) bytes.push(cur & 255);
+  return new Uint8Array(bytes);
+}
+function demoPadPalette(palette) {
+  let size = 2;
+  while (size < palette.length) size *= 2;
+  const out = palette.slice();
+  while (out.length < size) out.push([0, 0, 0]);
+  return out;
+}
+function demoEncodeGif(frames, delaysCs) {
+  if (!frames.length) return null;
+  const w = frames[0].width;
+  const h = frames[0].height;
+  for (const f of frames)
+    if (f.width !== w || f.height !== h) return null;
+  const bytes = [];
+  const pushStr = (s) => {
+    for (let i = 0; i < s.length; i++)
+      bytes.push(s.charCodeAt(i));
+  };
+  pushStr("GIF89a");
+  bytes.push(
+    w & 255,
+    w >> 8 & 255,
+    h & 255,
+    h >> 8 & 255,
+    112,
+    0,
+    0
+  );
+  bytes.push(33, 255, 11);
+  pushStr("NETSCAPE2.0");
+  bytes.push(3, 1, 0, 0, 0);
+  for (let i = 0; i < frames.length; i++) {
+    const q = demoQuantizeFrame(frames[i]);
+    const pal = demoPadPalette(q.palette);
+    let sizeField = 0, s = 2;
+    while (s < pal.length) {
+      s *= 2;
+      sizeField++;
+    }
+    const delay = delaysCs[i] || 10;
+    bytes.push(
+      33,
+      249,
+      4,
+      0,
+      delay & 255,
+      delay >> 8 & 255,
+      0,
+      0
+    );
+    bytes.push(
+      44,
+      0,
+      0,
+      0,
+      0,
+      w & 255,
+      w >> 8 & 255,
+      h & 255,
+      h >> 8 & 255,
+      128 | sizeField
+    );
+    for (const c of pal)
+      bytes.push(c[0], c[1], c[2]);
+    const minCode = Math.max(2, sizeField + 1);
+    bytes.push(minCode);
+    const data = demoLzwEncode(q.indices, minCode);
+    for (let off = 0; off < data.length; off += 255) {
+      const n = Math.min(255, data.length - off);
+      bytes.push(n);
+      for (let j = 0; j < n; j++)
+        bytes.push(data[off + j]);
+    }
+    bytes.push(0);
+  }
+  bytes.push(59);
+  return new Uint8Array(bytes);
+}
+var DEMO_CRC_TABLE = (() => {
+  const t = [];
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++)
+      c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+    t.push(c >>> 0);
+  }
+  return t;
+})();
+function demoCrc32(bytes) {
+  let c = 4294967295;
+  for (let i = 0; i < bytes.length; i++)
+    c = DEMO_CRC_TABLE[(c ^ bytes[i]) & 255] ^ c >>> 8;
+  return (c ^ 4294967295) >>> 0;
+}
+function demoZipStore(entries) {
+  const out = [];
+  const central = [];
+  const p16 = (arr, v) => {
+    arr.push(v & 255, v >> 8 & 255);
+  };
+  const p32 = (arr, v) => {
+    arr.push(
+      v & 255,
+      v >> 8 & 255,
+      v >> 16 & 255,
+      v >>> 24 & 255
+    );
+  };
+  for (const e of entries) {
+    const name = [];
+    for (let i = 0; i < e.name.length; i++)
+      name.push(e.name.charCodeAt(i) & 255);
+    const crc = demoCrc32(e.bytes);
+    const offset = out.length;
+    p32(out, 67324752);
+    p16(out, 20);
+    p16(out, 0);
+    p16(out, 0);
+    p16(out, 0);
+    p16(out, 33);
+    p32(out, crc);
+    p32(out, e.bytes.length);
+    p32(out, e.bytes.length);
+    p16(out, name.length);
+    p16(out, 0);
+    for (const b of name) out.push(b);
+    for (let i = 0; i < e.bytes.length; i++)
+      out.push(e.bytes[i]);
+    const c = [];
+    p32(c, 33639248);
+    p16(c, 20);
+    p16(c, 20);
+    p16(c, 0);
+    p16(c, 0);
+    p16(c, 0);
+    p16(c, 33);
+    p32(c, crc);
+    p32(c, e.bytes.length);
+    p32(c, e.bytes.length);
+    p16(c, name.length);
+    p16(c, 0);
+    p16(c, 0);
+    p16(c, 0);
+    p16(c, 0);
+    p32(c, 0);
+    p32(c, offset);
+    for (const b of name) c.push(b);
+    central.push(c);
+  }
+  const cdStart = out.length;
+  for (const c of central)
+    for (const b of c) out.push(b);
+  p32(out, 101010256);
+  p16(out, 0);
+  p16(out, 0);
+  p16(out, entries.length);
+  p16(out, entries.length);
+  p32(out, out.length - cdStart);
+  p32(out, cdStart);
+  p16(out, 0);
+  return new Uint8Array(out);
+}
+function demoEstimateBytes(frames, w, h, milliRatio) {
+  return Math.round(frames * w * h * milliRatio / 1e3);
+}
+function demoReducePlan(cur) {
+  if (cur.bytes <= DEMO_GIF_CAP) return null;
+  const vpIdx = DEMO_VIEWPORTS.findIndex(
+    (v) => v.w === cur.w && v.h === cur.h
+  );
+  if (vpIdx < 0) return null;
+  const curPlan = demoPlan(
+    cur.durationSec,
+    DEMO_FPS_STEPS[cur.fpsIdx].intervalMs,
+    cur.w,
+    cur.h
+  );
+  const tries = [];
+  for (let vi = vpIdx - 1; vi >= 0; vi--)
+    tries.push({
+      vi,
+      fi: cur.fpsIdx,
+      dur: cur.durationSec
+    });
+  for (let fi = cur.fpsIdx + 1; fi < DEMO_FPS_STEPS.length; fi++)
+    tries.push({
+      vi: vpIdx,
+      fi,
+      dur: cur.durationSec
+    });
+  for (let vi = vpIdx - 1; vi >= 0; vi--)
+    for (let fi = cur.fpsIdx + 1; fi < DEMO_FPS_STEPS.length; fi++)
+      tries.push({ vi, fi, dur: cur.durationSec });
+  for (let d = DEMO_DURATIONS.length - 1; d >= 0; d--)
+    if (DEMO_DURATIONS[d] < cur.durationSec)
+      tries.push({
+        vi: vpIdx,
+        fi: cur.fpsIdx,
+        dur: DEMO_DURATIONS[d]
+      });
+  for (const t of tries) {
+    const vp = DEMO_VIEWPORTS[t.vi];
+    const plan = demoPlan(
+      t.dur,
+      DEMO_FPS_STEPS[t.fi].intervalMs,
+      vp.w,
+      vp.h
+    );
+    const est = Math.round(cur.bytes * (vp.w * vp.h) / (cur.w * cur.h) * plan.frames / Math.max(1, curPlan.frames));
+    if (est <= DEMO_GIF_CAP)
+      return {
+        w: vp.w,
+        h: vp.h,
+        fpsIdx: t.fi,
+        durationSec: t.dur,
+        estBytes: est,
+        frames: plan.frames
+      };
+  }
+  return null;
+}
+function demoFileBase(page, w, h, stamp) {
+  let base = String(page || "page").replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
+  if (!base) base = "page";
+  return "demo-" + base + "-" + w + "x" + h + "-" + stamp;
+}
+function demoClipLabel(fps) {
+  return "clip (frames at " + fps + " fps)";
+}
+function demoIntroLines() {
+  return [
+    "Demo maker records the page the web preview is showing - your project's page, not the IDE itself. On the phone it keeps the preview page alive and draws it to a still frame a few times a second, then stitches the stills into a clip in this project's demos/ folder.",
+    "The frames are stills, not a video stream: the fastest setting draws one frame every 250 ms (up to 4 fps), and when a draw takes longer than the interval the frames land late - the clip keeps their real timing instead of pretending otherwise."
+  ];
+}
+function demoFormatLine() {
+  return "Formats: an animated GIF that loops forever, and a ZIP of the PNG frames with a timing README. There is no MP4: making one from a rendered page would need the system screen-record permission and its consent prompt, which this app does not take.";
+}
+function demoStaticWarning() {
+  return "This page doesn't change over time - the clip will be a still. It is still recording; stop now if that is not what you wanted.";
+}
+function demoDesktopLines() {
+  return [
+    "Recording isn't available here: it runs in the phone app, which draws the live preview page in its WebView a few times a second. A browser tab cannot copy a rendered page into frames, and the desktop server has no browser of its own - the same limit as visual snapshots. You can review and manage the demo files stored in this project below."
+  ];
+}
+function demoReadmeText(info) {
+  const lines = [
+    "GhostIDE demo frames",
+    "Page: " + info.page,
+    "Viewport: " + info.w + " x " + info.h,
+    "Frames: " + info.frames + (info.partial ? " (partial clip - the recording stopped early)" : ""),
+    "Timing: how long each frame shows, in milliseconds, from the real capture times:"
+  ];
+  info.delaysMs.forEach((d, i) => {
+    lines.push("  frame-" + String(i).padStart(3, "0") + ".png - " + d + " ms");
+  });
+  lines.push("The frames are stills drawn at intervals from the live page, not a video stream.");
+  return lines.join("\n") + "\n";
+}
+try {
+  window.__ghostDemoMaker = {
+    DEMO_DIR,
+    DEMO_VIEWPORTS,
+    DEMO_DURATIONS,
+    DEMO_FPS_STEPS,
+    DEMO_SETTLES,
+    DEMO_MAX_FRAMES,
+    DEMO_PIXEL_BUDGET,
+    DEMO_GIF_CAP,
+    demoPlan,
+    demoDelaysCs,
+    demoPixelsEqual,
+    demoComposite,
+    demoMedianCut,
+    demoNearest,
+    demoQuantizeFrame,
+    demoLzwEncode,
+    demoPadPalette,
+    demoEncodeGif,
+    demoCrc32,
+    demoZipStore,
+    demoEstimateBytes,
+    demoReducePlan,
+    demoFileBase,
+    demoClipLabel,
+    demoIntroLines,
+    demoFormatLine,
+    demoStaticWarning,
+    demoDesktopLines,
+    demoReadmeText
+  };
+} catch (e) {
+}
 var PWA_DEFAULT_THEME = "#171a21";
 var PWA_DEFAULT_BACKGROUND = "#ffffff";
 var PWA_MANIFEST_NAMES = [
@@ -20929,6 +21429,7 @@ var I18N = {
   toolShipCheck: { en: "Ship check", es: "Comprobaci\xF3n de publicaci\xF3n" },
   toolWebPreview: { en: "Web preview", es: "Vista previa web" },
   toolSnapshots: { en: "Visual snapshots", es: "Instant\xE1neas visuales" },
+  toolDemoMaker: { en: "Demo maker", es: "Creador de demos" },
   toolPwa: { en: "Make it a PWA", es: "Convertir en PWA" },
   toolHealth: { en: "Code health", es: "Salud del c\xF3digo" },
   toolStreaks: { en: "\u{1F525} Streaks & digest", es: "\u{1F525} Racha y resumen" },
@@ -24439,6 +24940,7 @@ var COMMANDS = [
   { title: "Ship check", run: () => $("toolShipCheck").click() },
   { title: "Web preview", run: () => $("toolWebPreview").click() },
   { title: "Visual snapshots", run: () => $("toolSnapshots").click() },
+  { title: "Demo maker", run: () => $("toolDemoMaker").click() },
   { title: "Make it a PWA", run: () => $("toolPwa").click() },
   { title: "Code health", run: () => $("toolHealth").click() },
   { title: "Streaks & digest", run: () => $("toolStreaks").click() },
@@ -37763,6 +38265,503 @@ async function snapRenderBaselines(baseBox) {
   }
 }
 $("toolSnapshots").onclick = openSnapshots;
+function demoCanCapture() {
+  return !!(window.GhostNative && window.GhostNative.startDemoCapture && window.GhostNative.takeDemoFrame && window.GhostNative.stopDemoCapture);
+}
+function demoBytesB64(bytes) {
+  let s = "";
+  const CH = 32768;
+  for (let i = 0; i < bytes.length; i += CH)
+    s += String.fromCharCode.apply(
+      null,
+      bytes.subarray(i, i + CH)
+    );
+  return btoa(s);
+}
+function demoB64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++)
+    bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+async function demoWriteBinary(path, bytes) {
+  const resp = await fetch("/api/file64", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      path,
+      base64: demoBytesB64(bytes)
+    })
+  });
+  const r = await resp.json();
+  if (r.error) throw new Error(r.error);
+}
+function demoStamp() {
+  const d = /* @__PURE__ */ new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+}
+async function openDemoMaker() {
+  if (sshRefuse()) return;
+  hideTools();
+  $("todoTitle").textContent = "Demo maker";
+  const box = $("todoResults");
+  box.textContent = "";
+  $("todoPanel").classList.remove("hidden");
+  let st = null;
+  try {
+    st = await pvFetchStatus();
+  } catch (e) {
+    pvDiv(box, "Demo maker unavailable: " + e.message, "dim");
+    return;
+  }
+  demoRenderPanel(box, st);
+}
+function demoRenderPanel(box, st) {
+  box.textContent = "";
+  for (const line of demoIntroLines())
+    pvDiv(box, line, "dim");
+  pvDiv(box, demoFormatLine(), "dim");
+  const listBox = document.createElement("div");
+  if (!st.active) {
+    pvDiv(box, "Demo maker records pages from the web preview, so the preview has to be running first.", "dim");
+    const entryRow = document.createElement("div");
+    const entryLabel = document.createElement("label");
+    entryLabel.textContent = "Entry file ";
+    const entryIn = document.createElement("input");
+    entryIn.type = "text";
+    entryIn.setAttribute(
+      "aria-label",
+      "Preview entry file"
+    );
+    entryIn.value = currentFile && /\.html?$/i.test(currentFile) ? currentFile : "index.html";
+    entryRow.appendChild(entryLabel);
+    entryRow.appendChild(entryIn);
+    box.appendChild(entryRow);
+    const startBtn = document.createElement("button");
+    startBtn.textContent = "Start preview";
+    startBtn.onclick = async () => {
+      try {
+        const r = await postJson("/api/preview/start", {
+          entry: entryIn.value.trim(),
+          share: false
+        });
+        if (r.error) throw new Error(r.error);
+        demoRenderPanel(box, await pvFetchStatus());
+      } catch (e) {
+        pvDiv(
+          box,
+          "Start failed: " + e.message,
+          "dim"
+        );
+      }
+    };
+    box.appendChild(startBtn);
+    box.appendChild(listBox);
+    demoRenderDemos(listBox);
+    return;
+  }
+  const canCap = demoCanCapture();
+  if (!canCap)
+    for (const line of demoDesktopLines())
+      pvDiv(box, line, "dim");
+  const ui = {};
+  const mkSelect = (label, values, texts, val) => {
+    const row = document.createElement("div");
+    const lab = document.createElement("label");
+    lab.textContent = label + " ";
+    const sel = document.createElement("select");
+    sel.setAttribute("aria-label", label);
+    values.forEach((v, i) => {
+      const o = document.createElement("option");
+      o.value = String(v);
+      o.textContent = texts[i];
+      sel.appendChild(o);
+    });
+    sel.value = String(val);
+    lab.appendChild(sel);
+    row.appendChild(lab);
+    box.appendChild(row);
+    return sel;
+  };
+  ui.pageSel = mkSelect("Page", [], [], "");
+  ui.vpSel = mkSelect(
+    "Viewport",
+    DEMO_VIEWPORTS.map((v) => v.w + "x" + v.h),
+    DEMO_VIEWPORTS.map((v) => v.label),
+    "360x640"
+  );
+  ui.durSel = mkSelect(
+    "Duration",
+    DEMO_DURATIONS,
+    DEMO_DURATIONS.map((d) => d + " seconds"),
+    "10"
+  );
+  ui.fpsSel = mkSelect(
+    "Smoothness",
+    DEMO_FPS_STEPS.map((s, i) => i),
+    [
+      "Up to 4 fps - a frame every 250 ms",
+      "Up to 2 fps - a frame every 500 ms",
+      "1 fps - a frame every second",
+      "0.5 fps - a frame every 2 seconds"
+    ],
+    "1"
+  );
+  ui.settleSel = mkSelect(
+    "Settle before recording",
+    DEMO_SETTLES,
+    DEMO_SETTLES.map((ms) => ms + " ms"),
+    "500"
+  );
+  const planLine = pvDiv(box, "", "dim");
+  const updatePlan = () => {
+    const [w, h] = ui.vpSel.value.split("x").map(Number);
+    const plan = demoPlan(
+      +ui.durSel.value,
+      DEMO_FPS_STEPS[+ui.fpsSel.value].intervalMs,
+      w,
+      h
+    );
+    planLine.textContent = plan.frames + " frames planned over about " + plan.spanMs / 1e3 + " s" + (plan.capped ? " (capped by the " + plan.cappedBy + " - the longest clip this size allows)" : "");
+  };
+  for (const sel of [ui.vpSel, ui.durSel, ui.fpsSel])
+    sel.onchange = updatePlan;
+  updatePlan();
+  const btnRow = document.createElement("div");
+  const recBtn = document.createElement("button");
+  recBtn.textContent = "Record demo";
+  recBtn.disabled = !canCap;
+  btnRow.appendChild(recBtn);
+  const stopBtn = document.createElement("button");
+  stopBtn.textContent = "Stop recording";
+  stopBtn.classList.add("hidden");
+  btnRow.appendChild(stopBtn);
+  box.appendChild(btnRow);
+  const warnBox = document.createElement("div");
+  box.appendChild(warnBox);
+  const progressLine = pvDiv(box, "", "dim");
+  const resultsBox = document.createElement("div");
+  box.appendChild(resultsBox);
+  box.appendChild(listBox);
+  demoRenderDemos(listBox);
+  (async () => {
+    let files = [];
+    try {
+      const r = await fetch("/api/files");
+      const d = await r.json();
+      files = (d.files || []).filter((f) => f.type === "file" && /\.html?$/i.test(f.path) && !f.path.startsWith(SNAP_DIR + "/") && !f.path.startsWith(DEMO_DIR + "/"));
+    } catch (e) {
+    }
+    if (!files.length) {
+      pvDiv(resultsBox, "No HTML pages in this project.", "dim");
+      recBtn.disabled = true;
+      return;
+    }
+    for (const f of files) {
+      const o = document.createElement("option");
+      o.value = f.path;
+      o.textContent = f.path;
+      ui.pageSel.appendChild(o);
+    }
+    ui.pageSel.value = files.some(
+      (f) => f.path === st.entry
+    ) ? st.entry : files[0].path;
+  })();
+  recBtn.onclick = () => demoRecord(ui, st, {
+    recBtn,
+    stopBtn,
+    warnBox,
+    progressLine,
+    resultsBox,
+    listBox
+  });
+}
+function demoRecord(ui, st, els) {
+  const page = ui.pageSel.value;
+  const [w, h] = ui.vpSel.value.split("x").map(Number);
+  const fpsIdx = +ui.fpsSel.value;
+  const step = DEMO_FPS_STEPS[fpsIdx];
+  const durationSec = +ui.durSel.value;
+  const plan = demoPlan(
+    durationSec,
+    step.intervalMs,
+    w,
+    h
+  );
+  const rec = {
+    page,
+    w,
+    h,
+    fpsIdx,
+    durationSec,
+    intervalMs: step.intervalMs,
+    plan,
+    frames: [],
+    times: [],
+    pngs: [],
+    partial: false,
+    error: "",
+    warned: false,
+    done: false
+  };
+  els.resultsBox.textContent = "";
+  els.warnBox.textContent = "";
+  els.recBtn.disabled = true;
+  els.stopBtn.classList.remove("hidden");
+  els.progressLine.textContent = "Recording " + page + " @ " + w + "x" + h + "...";
+  let ticket;
+  try {
+    ticket = window.GhostNative.startDemoCapture(
+      snapPreviewUrl(page),
+      w,
+      h,
+      +ui.settleSel.value,
+      step.intervalMs,
+      plan.frames
+    );
+  } catch (e) {
+    rec.error = e.message || "the recording did not start";
+    demoFinish(rec, els, st);
+    return;
+  }
+  if (typeof ticket !== "number" || ticket < 0) {
+    rec.error = "the recording did not start";
+    demoFinish(rec, els, st);
+    return;
+  }
+  rec.ticket = ticket;
+  const startedAt = Date.now();
+  els.stopBtn.onclick = () => {
+    try {
+      window.GhostNative.stopDemoCapture(ticket);
+    } catch (e) {
+    }
+    els.progressLine.textContent = "Stopping - keeping the frames captured so far...";
+  };
+  const poll = async () => {
+    if (rec.done) return;
+    let raw = "";
+    try {
+      raw = window.GhostNative.takeDemoFrame(ticket);
+    } catch (e) {
+      rec.error = e.message || "the recording failed";
+      rec.partial = rec.frames.length > 0;
+      rec.done = true;
+      demoFinish(rec, els, st);
+      return;
+    }
+    if (raw) {
+      let d = null;
+      try {
+        d = JSON.parse(raw);
+      } catch (e) {
+      }
+      if (d && d.png) {
+        try {
+          const img = await snapDecodeB64(d.png);
+          rec.frames.push(img);
+          rec.times.push(d.t || 0);
+          rec.pngs.push(demoB64ToBytes(d.png));
+          els.progressLine.textContent = "Recording " + rec.page + " - frame " + rec.frames.length + " of " + plan.frames + " planned";
+          if (rec.frames.length === 2 && !rec.warned && demoPixelsEqual(
+            rec.frames[0],
+            rec.frames[1]
+          )) {
+            rec.warned = true;
+            pvDiv(
+              els.warnBox,
+              demoStaticWarning(),
+              "dim"
+            );
+          }
+        } catch (e) {
+          rec.error = "a frame could not be read: " + e.message;
+          rec.partial = rec.frames.length > 0;
+          rec.done = true;
+          demoFinish(rec, els, st);
+          return;
+        }
+      } else if (d && d.done) {
+        rec.done = true;
+        rec.partial = !!d.partial;
+        if (d.error) rec.error = d.error;
+        demoFinish(rec, els, st);
+        return;
+      }
+    }
+    if (Date.now() - startedAt > plan.spanMs + plan.frames * 2e3 + 12e4) {
+      rec.error = "the recording stopped answering";
+      rec.partial = rec.frames.length > 0;
+      rec.done = true;
+      try {
+        window.GhostNative.stopDemoCapture(ticket);
+      } catch (e) {
+      }
+      demoFinish(rec, els, st);
+      return;
+    }
+    setTimeout(poll, 200);
+  };
+  poll();
+}
+async function demoFinish(rec, els, st) {
+  els.stopBtn.classList.add("hidden");
+  els.recBtn.disabled = !demoCanCapture();
+  const box = els.resultsBox;
+  els.progressLine.textContent = "";
+  if (!rec.frames.length) {
+    pvDiv(
+      box,
+      "Recording failed: " + (rec.error || "no frames were captured"),
+      "dim"
+    );
+    return;
+  }
+  if (rec.error)
+    pvDiv(box, "The recording stopped early: " + rec.error + " - keeping " + rec.frames.length + " frame(s).", "dim");
+  else if (rec.partial)
+    pvDiv(box, "Recording stopped early - keeping " + rec.frames.length + " frame(s).", "dim");
+  const delays = demoDelaysCs(
+    rec.times,
+    rec.intervalMs
+  );
+  const base = demoFileBase(
+    rec.page,
+    rec.w,
+    rec.h,
+    demoStamp()
+  );
+  const fps = DEMO_FPS_STEPS[rec.fpsIdx].fps;
+  if (rec.frames.length >= 2) {
+    pvDiv(box, "Building the GIF...", "dim");
+    await new Promise((r) => setTimeout(r, 30));
+    let gif = null;
+    try {
+      gif = demoEncodeGif(rec.frames, delays);
+    } catch (e) {
+      pvDiv(box, "Building the GIF failed: " + e.message, "dim");
+    }
+    if (gif && gif.length > DEMO_GIF_CAP) {
+      const plan = demoReducePlan({
+        bytes: gif.length,
+        w: rec.w,
+        h: rec.h,
+        fpsIdx: rec.fpsIdx,
+        durationSec: rec.durationSec
+      });
+      pvDiv(
+        box,
+        "The GIF came out at " + gif.length + " bytes, over the " + DEMO_GIF_CAP + "-byte demo cap, so it was not saved. The frames ZIP below keeps every frame.",
+        "dim"
+      );
+      if (plan)
+        pvDiv(
+          box,
+          "Smaller settings that should fit: " + plan.w + "x" + plan.h + " at " + DEMO_FPS_STEPS[plan.fpsIdx].fps + " fps for " + plan.durationSec + " s (about " + plan.estBytes + " bytes).",
+          "dim"
+        );
+      gif = null;
+    }
+    if (gif) {
+      try {
+        await demoWriteBinary(
+          DEMO_DIR + "/" + base + ".gif",
+          gif
+        );
+        pvDiv(box, "Saved " + DEMO_DIR + "/" + base + ".gif - " + demoClipLabel(fps) + ", " + gif.length + " bytes" + (rec.partial ? " (partial)" : ""), "dim");
+      } catch (e) {
+        pvDiv(box, "Saving the GIF failed: " + e.message, "dim");
+      }
+    }
+  } else {
+    pvDiv(box, "Only one frame was captured, so no GIF was made - the frames ZIP below holds it.", "dim");
+  }
+  try {
+    const entries = rec.pngs.map((png, i) => ({
+      name: "frame-" + String(i).padStart(3, "0") + ".png",
+      bytes: png
+    }));
+    entries.push({
+      name: "README.txt",
+      bytes: new TextEncoder().encode(demoReadmeText({
+        page: rec.page,
+        w: rec.w,
+        h: rec.h,
+        frames: rec.frames.length,
+        delaysMs: delays.map((d) => d * 10),
+        partial: rec.partial || !!rec.error
+      }))
+    });
+    const zip = demoZipStore(entries);
+    await demoWriteBinary(
+      DEMO_DIR + "/" + base + "-frames.zip",
+      zip
+    );
+    pvDiv(box, "Saved " + DEMO_DIR + "/" + base + "-frames.zip - " + rec.frames.length + " PNG frames + README, " + zip.length + " bytes", "dim");
+  } catch (e) {
+    pvDiv(box, "Saving the frames ZIP failed: " + e.message, "dim");
+  }
+  demoRenderDemos(els.listBox);
+}
+async function demoRenderDemos(listBox) {
+  listBox.textContent = "";
+  let files = [];
+  try {
+    const r = await fetch("/api/files");
+    const d = await r.json();
+    files = (d.files || []).filter((f) => f.type === "file" && f.path.startsWith(DEMO_DIR + "/"));
+  } catch (e) {
+  }
+  pvDiv(listBox, "Demo files in this project (" + files.length + "):", "dim");
+  if (!files.length) {
+    pvDiv(listBox, "None yet.", "dim");
+    return;
+  }
+  for (const f of files) {
+    const row = document.createElement("div");
+    const label = document.createElement("span");
+    label.textContent = f.path + (typeof f.size === "number" ? " - " + f.size + " bytes" : "") + "  ";
+    row.appendChild(label);
+    if (/\.gif$/i.test(f.path)) {
+      const viewBtn = document.createElement("button");
+      viewBtn.textContent = "View";
+      const holder = document.createElement("div");
+      viewBtn.onclick = () => {
+        holder.textContent = "";
+        const img = document.createElement("img");
+        img.src = "/api/raw?path=" + encodeURIComponent(f.path);
+        img.alt = "Demo clip " + f.path;
+        img.style.maxWidth = "100%";
+        img.style.border = "1px solid var(--border, #888)";
+        holder.appendChild(img);
+      };
+      row.appendChild(viewBtn);
+      row.appendChild(holder);
+    }
+    const delBtn = document.createElement("button");
+    delBtn.textContent = "Delete";
+    delBtn.onclick = async () => {
+      try {
+        const r = await postJson("/api/file/delete", {
+          path: f.path
+        });
+        if (r.error) throw new Error(r.error);
+        demoRenderDemos(listBox);
+      } catch (e) {
+        pvDiv(
+          listBox,
+          "Delete failed: " + e.message,
+          "dim"
+        );
+      }
+    };
+    row.appendChild(delBtn);
+    listBox.appendChild(row);
+  }
+}
+$("toolDemoMaker").onclick = openDemoMaker;
 var pwaState = { gather: null, plan: null };
 async function pwaFetchText(path) {
   try {
