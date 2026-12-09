@@ -1513,6 +1513,25 @@ input:focus, select:focus, textarea:focus {
   border-color: var(--ghost-accent);
 }
 
+/* ---------- v3.63.0 Rubber duck voice mode ----------
+   The duck bar sits under the composer while duck
+   mode is on: privacy line first (which recogniser
+   hears you is never ambiguous), then the voice
+   controls. The duck mic takes the same live ground
+   as the composer mic while it is listening, and a
+   speaking pulse while the duck is talking. */
+#duckBar { margin-top: 6px; }
+#duckPrivacy { margin-bottom: 4px; }
+#duckStatus { margin-top: 4px; }
+#duckMic.listening {
+  background: var(--ghost-accent); color: #fff;
+  border-color: var(--ghost-accent);
+}
+#duckMic.speaking {
+  border-color: var(--ghost-accent);
+  color: var(--ghost-accent);
+}
+
 /* ---------- v3.30.0 UX pass: compact chrome ----------
    A phone in landscape is ~360-430px tall: at that
    height the full-size header, tab bar and status bar

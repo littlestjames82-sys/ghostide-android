@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.63.0",
+   "date": "Dec 8, 2026",
+   "goal": "Rubber-duck voice mode",
+   "summary": "Wave 4. Audit (the evidence the design hangs on): speech INPUT already exists on the phone through the GhostVoice bridge in MainActivity - two paths: the G13 legacy dictate (system speech ACTIVITY, one finished string, e"
+  },
+  {
    "version": "3.62.0",
    "date": "Dec 8, 2026",
    "goal": "Multi-root workspaces + global search",

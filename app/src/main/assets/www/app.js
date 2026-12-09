@@ -13579,7 +13579,12 @@ function loadHistory() {
     if (m.role !== "user" && m.role !== "assistant") continue;
     history2.push(m);
     if (m.role === "user") {
-      const body = addMsg("YOU", m.content);
+      const body = addMsg(
+        "YOU",
+        m.content,
+        false,
+        duckBadgeFor(m)
+      );
       attachEditBtn(body.parentElement, history2.length - 1);
       if ((m.images || []).length)
         visRenderMsgImages(
@@ -13588,7 +13593,12 @@ function loadHistory() {
           history2.length - 1
         );
     } else {
-      renderRich(addMsg("GHOST", ""), m.content);
+      renderRich(addMsg(
+        "GHOST",
+        "",
+        false,
+        duckBadgeFor(m)
+      ), m.content);
     }
   }
   if (!items.length) addMsg("GHOST", GREETING);
@@ -13741,12 +13751,12 @@ function renderRich(el, text) {
     }
   }
 }
-function addMsg(who, text, stamp) {
+function addMsg(who, text, stamp, badge) {
   const wrap = document.createElement("div");
   wrap.className = "msg";
   const w = document.createElement("div");
   w.className = "who";
-  w.textContent = who;
+  w.textContent = badge ? who + " " + badge : who;
   if (settings.timestamps && stamp) {
     const st = document.createElement("span");
     st.className = "stamp";
@@ -13774,6 +13784,15 @@ async function sendChat() {
   if (!text && !pendingImages.length) return;
   recordSent(text);
   const slash = parseSlash(text);
+  if (duckRoute(duckOnState(), null) === "duck") {
+    if (pendingImages.length)
+      addMsg("SYSTEM", "Note: " + pendingImages.length + " attached image(s) were not sent - the duck only listens. They stay attached for your next normal message.");
+    ta.value = "";
+    clearChatDraft();
+    updateChatCount();
+    duckSend(text);
+    return;
+  }
   if (slash) {
     ta.value = "";
     clearChatDraft();
@@ -34296,6 +34315,7 @@ function endVoicePromptSession(restore) {
   setVoiceMicListening(false);
 }
 function toggleVoicePrompt() {
+  if (window.__ghostDuckVoice && window.__ghostDuckVoice.owns()) return;
   if (voicePromptSession) {
     try {
       window.GhostVoice.stopComposerDictation();
@@ -34316,6 +34336,10 @@ function toggleVoicePrompt() {
   }
 }
 window.__ghostVoicePromptState = (state, kind) => {
+  if (window.__ghostDuckVoice && window.__ghostDuckVoice.owns()) {
+    window.__ghostDuckVoice.state(state, kind);
+    return;
+  }
   if (state === "listening") {
     if (!voicePromptSession) {
       const box = $("chatText");
@@ -34329,6 +34353,10 @@ window.__ghostVoicePromptState = (state, kind) => {
   setVoiceStatus(voiceStateMessage(state, kind));
 };
 window.__ghostVoicePromptPartial = (text) => {
+  if (window.__ghostDuckVoice && window.__ghostDuckVoice.owns()) {
+    window.__ghostDuckVoice.partial(text);
+    return;
+  }
   if (!voicePromptSession) return;
   const box = $("chatText");
   if (box) box.value = voicePartialText(
@@ -34337,6 +34365,10 @@ window.__ghostVoicePromptPartial = (text) => {
   );
 };
 window.__ghostVoicePromptFinal = (text) => {
+  if (window.__ghostDuckVoice && window.__ghostDuckVoice.owns()) {
+    window.__ghostDuckVoice.final(text);
+    return;
+  }
   if (!voicePromptSession) return;
   const box = $("chatText");
   const base = voicePromptSession.base;
@@ -34369,6 +34401,470 @@ try {
     voiceStateMessage,
     toggleVoicePrompt
   };
+} catch (e) {
+}
+var DUCK_SYSTEM = "You are a rubber duck, a listening partner inside a code editor. The programmer is talking a problem through out loud to understand it better, not asking you to solve it. Your job: listen, reflect back what you heard in your own words, say what you understood and what is still unclear, and ask exactly ONE clarifying question at the end of each reply - the question whose answer would help the most. Hard rules while you are the duck: Never write code - no code blocks, no snippets, no patches, no commands to run. Never edit files, never run tools, and never claim you changed, checked or saw anything in the project: you cannot, and you do not have the project in front of you, only what the programmer tells you. Do not hand over a solution or a step-by-step fix. If the programmer asks you to just write the code, remind them the duck only listens and invite them to leave duck mode and ask Ghost normally. Keep replies short enough to be spoken aloud: a few sentences, then your one question.";
+var DUCK_PRIVACY_INTRO = "Before you talk: dictation runs through the phone's speech recogniser. If your phone has the on-device recogniser, your voice stays on this phone. If it does not, the system speech service hears you and it may use the network. The line above the Talk button always says which one is live - the duck never guesses.";
+var DUCK_INTRO = "\u{1F986} Duck mode: tell me the problem out loud (or type it). I will reflect back what I heard and ask one clarifying question at a time. I will not write code, edit files or run anything, and I cannot see your project - only what you tell me. Slash commands, Agent mode and Plan mode are off while the duck is on.\n" + DUCK_PRIVACY_INTRO;
+function duckPrivacyLine(kind) {
+  if (kind === "device")
+    return "Voice: on-device recognition - your voice stays on this phone.";
+  if (kind === "system")
+    return "Voice: the system speech service is hearing you, and it may use the network - recognition is not on-device.";
+  return "Voice: the phone's speech recogniser reports which recognition is live when you tap Talk.";
+}
+function duckExplainMissing(what) {
+  if (what === "stt")
+    return "Voice input is not available here: it needs the phone's speech recogniser, which this device or browser does not offer. The duck still works - type instead.";
+  if (what === "tts")
+    return "Spoken replies are not available on this device (no speech synthesis), so the duck's replies stay on screen as text.";
+  return "";
+}
+function duckRoute(on, toggles) {
+  return on ? "duck" : "normal";
+}
+function duckDivider(on) {
+  return on ? "\u{1F986} Rubber duck mode on - Ghost is listening, not coding. Agent, Plan and slash commands are off." : "\u{1F986} Rubber duck mode off - back to normal Ghost.";
+}
+function duckSummarizeText() {
+  return "Please summarise the problem as you now understand it: what I am trying to do, where I am stuck, and the open questions. Plain words, no code - I will use this summary after I leave duck mode.";
+}
+function duckBadgeFor(entry) {
+  if (!entry || !entry.duck) return "";
+  return entry.duck === "note" ? "\u{1F986} summary" : "\u{1F986}";
+}
+function duckVoiceStep(state, event, caps) {
+  const c = caps || {};
+  if (event === "modeOff")
+    return {
+      state: "idle",
+      actions: ["cancelSpeech", "stopListen"]
+    };
+  switch (state) {
+    case "listening":
+      if (event === "sttFinal")
+        return { state: "thinking", actions: ["send"] };
+      if (event === "sttError")
+        return { state: "idle", actions: ["showError"] };
+      if (event === "mic" || event === "stop")
+        return { state: "idle", actions: ["stopListen"] };
+      return { state: "listening", actions: [] };
+    case "thinking":
+      if (event === "replyDone") {
+        if (c.speak && c.tts)
+          return { state: "speaking", actions: ["speak"] };
+        if (c.handsFree && c.stt)
+          return {
+            state: "listening",
+            actions: ["startListen"]
+          };
+        return { state: "idle", actions: [] };
+      }
+      if (event === "stop")
+        return { state: "idle", actions: ["abort"] };
+      return { state: "thinking", actions: [] };
+    case "speaking":
+      if (event === "mic")
+        return c.stt ? {
+          state: "listening",
+          actions: ["cancelSpeech", "startListen"]
+        } : { state: "idle", actions: ["cancelSpeech"] };
+      if (event === "stop")
+        return { state: "idle", actions: ["cancelSpeech"] };
+      if (event === "speechEnd")
+        return c.handsFree && c.stt ? { state: "listening", actions: ["startListen"] } : { state: "idle", actions: [] };
+      return { state: "speaking", actions: [] };
+    default:
+      if (event === "mic")
+        return c.stt ? { state: "listening", actions: ["startListen"] } : { state: "idle", actions: ["explainStt"] };
+      return { state: "idle", actions: [] };
+  }
+}
+try {
+  window.__ghostDuck = {
+    DUCK_SYSTEM,
+    DUCK_INTRO,
+    DUCK_PRIVACY_INTRO,
+    duckPrivacyLine,
+    duckExplainMissing,
+    duckRoute,
+    duckDivider,
+    duckSummarizeText,
+    duckBadgeFor,
+    duckVoiceStep
+  };
+} catch (e) {
+}
+var duckOn = false;
+var duckVoiceState = "idle";
+var duckKind = null;
+var duckListenLive = false;
+var duckPriorToggles = null;
+var duckCapsForce = null;
+var duckLastReply = "";
+function duckOnState() {
+  return duckOn;
+}
+function duckCaps() {
+  const hf = $("duckHandsFree"), sp = $("duckSpeak");
+  return {
+    stt: duckCapsForce ? !!duckCapsForce.stt : voicePromptAvailable(),
+    tts: duckCapsForce ? !!duckCapsForce.tts : "speechSynthesis" in window,
+    handsFree: !!(hf && hf.checked),
+    speak: !!(sp && sp.checked)
+  };
+}
+function duckCapsForced(v) {
+  duckCapsForce = v || null;
+  duckRenderVoice();
+}
+function duckSetStatus(text) {
+  const el = $("duckStatus");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("hidden", !text);
+}
+function duckRenderVoice() {
+  const mic = $("duckMic");
+  if (mic) {
+    mic.classList.toggle(
+      "listening",
+      duckVoiceState === "listening"
+    );
+    mic.classList.toggle(
+      "speaking",
+      duckVoiceState === "speaking"
+    );
+    mic.textContent = duckVoiceState === "listening" ? "\u23F9 Listening\u2026" : "\u{1F3A4} Talk";
+  }
+  const pv = $("duckPrivacy");
+  if (pv) pv.textContent = duckPrivacyLine(duckKind);
+}
+function duckVoiceAction(a) {
+  if (a === "startListen") duckStartListen();
+  else if (a === "stopListen") duckStopListen();
+  else if (a === "cancelSpeech") {
+    try {
+      speechSynthesis.cancel();
+    } catch (e) {
+    }
+  } else if (a === "explainStt")
+    duckSetStatus(duckExplainMissing("stt"));
+  else if (a === "speak") duckSpeakLast();
+  else if (a === "abort") {
+    if (chatAbort) chatAbort.abort();
+  }
+}
+function duckVoiceEvent(event) {
+  const r = duckVoiceStep(
+    duckVoiceState,
+    event,
+    duckCaps()
+  );
+  duckVoiceState = r.state;
+  for (const a of r.actions) duckVoiceAction(a);
+  duckRenderVoice();
+}
+function duckStartListen() {
+  if (!duckCaps().stt) {
+    duckVoiceState = "idle";
+    duckSetStatus(duckExplainMissing("stt"));
+    duckRenderVoice();
+    return;
+  }
+  if (voicePromptSession) {
+    duckVoiceState = "idle";
+    duckSetStatus("The composer dictation is already running - stop it before talking to the duck.");
+    duckRenderVoice();
+    return;
+  }
+  duckListenLive = true;
+  try {
+    window.GhostVoice.startComposerDictation();
+  } catch (e) {
+    duckListenLive = false;
+    duckVoiceState = "idle";
+    duckSetStatus(voiceStateMessage("error"));
+    duckRenderVoice();
+  }
+}
+function duckStopListen() {
+  if (!duckListenLive) return;
+  try {
+    window.GhostVoice.stopComposerDictation();
+  } catch (e) {
+    duckListenLive = false;
+  }
+}
+function duckSpeakLast() {
+  if (!duckCaps().tts || !duckLastReply) {
+    duckVoiceEvent("speechEnd");
+    return;
+  }
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(
+      speakText(duckLastReply)
+    );
+    u.onend = () => duckVoiceEvent("speechEnd");
+    u.onerror = () => duckVoiceEvent("speechEnd");
+    speechSynthesis.speak(u);
+  } catch (e) {
+    duckVoiceEvent("speechEnd");
+  }
+}
+function duckVoiceStateCb(state, kind) {
+  if (state === "listening") {
+    if (kind) duckKind = kind;
+    duckSetStatus(voiceStateMessage(
+      "listening",
+      duckKind
+    ));
+    duckRenderVoice();
+    return;
+  }
+  duckListenLive = false;
+  if (duckVoiceState === "listening") {
+    duckVoiceEvent("sttError");
+    duckSetStatus(voiceStateMessage(state, kind));
+  }
+}
+function duckVoicePartialCb(text) {
+  if (duckVoiceState !== "listening") return;
+  duckSetStatus("Hearing: " + String(text == null ? "" : text));
+}
+function duckVoiceFinalCb(text) {
+  const wasListening = duckVoiceState === "listening";
+  duckListenLive = false;
+  if (!wasListening) {
+    duckRenderVoice();
+    return;
+  }
+  const heard = String(text == null ? "" : text).trim();
+  if (!heard) {
+    duckVoiceEvent("sttError");
+    duckSetStatus(voiceStateMessage(
+      "nomatch",
+      duckKind
+    ));
+    return;
+  }
+  duckVoiceEvent("sttFinal");
+  duckSend(heard);
+}
+async function duckSend(text, opts) {
+  const summarizing = !!(opts && opts.summarize);
+  if (!modelUp) {
+    addMsg("SYSTEM", "Model is down - hit Start model first.");
+    duckVoiceState = "idle";
+    duckRenderVoice();
+    return;
+  }
+  duckVoiceState = "thinking";
+  duckRenderVoice();
+  addMsg("YOU", text, true, "\u{1F986}");
+  history2.push({
+    role: "user",
+    content: text,
+    duck: true
+  });
+  maybeAutoName(text);
+  saveHistory();
+  const ansMax = answerMaxTokens(
+    settings.chatLength,
+    settings.shortAnswers,
+    BEHAVIOR.chat.maxTokens,
+    settings.customTokens
+  );
+  const fitOpts = {
+    ctxTokens: activeModelCtxTokens(),
+    systemTokens: msEstTokens(DUCK_SYSTEM),
+    reserveTokens: ansMax
+  };
+  const fitted = msHistoryForModel(
+    history2,
+    settings.historyTurns,
+    fitOpts
+  );
+  const messages = [
+    {
+      role: "system",
+      content: DUCK_SYSTEM
+    },
+    ...fitted.kept.map(visWireMessage)
+  ];
+  const body = addMsg("GHOST", "", true, "\u{1F986}");
+  let full = "";
+  chatAbort = new AbortController();
+  const sendBtn = $("chatSend");
+  sendBtn.textContent = "\u25A0 Stop";
+  sendBtn.onclick = () => {
+    if (chatAbort) chatAbort.abort();
+  };
+  $("chatLog").setAttribute("aria-live", "off");
+  try {
+    const r = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: chatAbort.signal,
+      body: JSON.stringify({
+        messages,
+        stream: true,
+        max_tokens: ansMax,
+        temperature: settings.temperature
+      })
+    });
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    for (; ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
+        const data = line.slice(6);
+        if (data === "[DONE]") continue;
+        try {
+          const j = JSON.parse(data);
+          const delta = j.choices?.[0]?.delta?.content || "";
+          full += delta;
+          body.textContent = full;
+          const logS = $("chatLog");
+          if (shouldChatScroll(
+            settings.autoScroll,
+            isNearBottom(
+              logS.scrollTop,
+              logS.clientHeight,
+              logS.scrollHeight
+            )
+          ))
+            logS.scrollTop = logS.scrollHeight;
+        } catch (e) {
+        }
+      }
+    }
+  } catch (e) {
+    if (e && e.name === "AbortError")
+      full += "\n\n(stopped)";
+    else
+      full = full || "(error talking to the model: " + e + ")";
+  }
+  chatAbort = null;
+  sendBtn.textContent = "Send";
+  sendBtn.onclick = sendChat;
+  renderRich(body, full);
+  history2.push({
+    role: "assistant",
+    content: full,
+    duck: summarizing ? "note" : true
+  });
+  saveHistory();
+  $("chatLog").setAttribute("aria-live", "polite");
+  a11yAnnounce("The duck answered.");
+  duckLastReply = full;
+  if (summarizing) {
+    duckVoiceState = "idle";
+    duckRenderVoice();
+    duckSetMode(false);
+  } else {
+    duckVoiceEvent("replyDone");
+  }
+}
+function duckSetMode(on) {
+  const tgl = $("duckToggle");
+  if (on) {
+    if (!modelUp) {
+      if (tgl) tgl.checked = false;
+      addMsg("SYSTEM", "The duck needs the model: hit Start model first, then flip the duck on.");
+      return;
+    }
+    if (duckOn) return;
+    duckOn = true;
+    duckPriorToggles = {
+      agent: $("agentToggle") ? $("agentToggle").checked : false,
+      plan: $("planToggle") ? $("planToggle").checked : false
+    };
+    for (const id of ["agentToggle", "planToggle"]) {
+      const el = $(id);
+      if (el) {
+        el.checked = false;
+        el.disabled = true;
+      }
+    }
+    history2.push({
+      role: "divider",
+      content: duckDivider(true)
+    });
+    addMsg("SYSTEM", duckDivider(true));
+    addMsg("SYSTEM", DUCK_INTRO);
+    saveHistory();
+  } else {
+    if (!duckOn) return;
+    duckVoiceEvent("modeOff");
+    duckOn = false;
+    duckListenLive = false;
+    duckVoiceState = "idle";
+    for (const id of ["agentToggle", "planToggle"]) {
+      const el = $(id);
+      if (el) el.disabled = false;
+    }
+    if (duckPriorToggles) {
+      if ($("agentToggle"))
+        $("agentToggle").checked = duckPriorToggles.agent;
+      if ($("planToggle"))
+        $("planToggle").checked = duckPriorToggles.plan;
+      duckPriorToggles = null;
+    }
+    history2.push({
+      role: "divider",
+      content: duckDivider(false)
+    });
+    addMsg("SYSTEM", duckDivider(false));
+    saveHistory();
+  }
+  const bar = $("duckBar");
+  if (bar) bar.classList.toggle("hidden", !duckOn);
+  if (tgl) tgl.checked = duckOn;
+  duckRenderVoice();
+  if (duckOn) {
+    const caps = duckCaps();
+    if (!caps.stt)
+      duckSetStatus(duckExplainMissing("stt"));
+    else if (!caps.tts)
+      duckSetStatus(duckExplainMissing("tts"));
+    else duckSetStatus("");
+  }
+}
+try {
+  const tgl = $("duckToggle");
+  if (tgl) tgl.onchange = () => duckSetMode(tgl.checked);
+  const mic = $("duckMic");
+  if (mic) mic.onclick = () => {
+    if (duckOn) duckVoiceEvent("mic");
+  };
+  const stop = $("duckStop");
+  if (stop) stop.onclick = () => {
+    if (duckOn) duckVoiceEvent("stop");
+  };
+  const sum = $("duckSummarize");
+  if (sum) sum.onclick = () => {
+    if (!duckOn || duckVoiceState === "thinking")
+      return;
+    duckSend(
+      duckSummarizeText(),
+      { summarize: true }
+    );
+  };
+  window.__ghostDuckVoice = {
+    owns: () => duckListenLive,
+    state: duckVoiceStateCb,
+    partial: duckVoicePartialCb,
+    final: duckVoiceFinalCb
+  };
+  window.__ghostDuckCapsForced = duckCapsForced;
 } catch (e) {
 }
 var pairOn = false;

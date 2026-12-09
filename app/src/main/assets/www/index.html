@@ -277,6 +277,17 @@ setTimeout(function () {
       <button id="chatSend" class="primary">Send</button>
     </div>
     <div id="voiceStatus" class="dim hidden" role="status"></div>
+    <div id="duckBar" class="hidden">
+      <div id="duckPrivacy" class="dim"></div>
+      <div class="optRow">
+        <button id="duckMic" aria-label="Talk to the duck">🎤 Talk</button>
+        <button id="duckStop" aria-label="Stop the duck speaking or listening">⏹ Stop</button>
+        <label class="ctx-toggle"><input type="checkbox" id="duckHandsFree"> Hands-free</label>
+        <label class="ctx-toggle"><input type="checkbox" id="duckSpeak" checked> Speak replies</label>
+        <button id="duckSummarize">🦆 Summarize &amp; exit</button>
+      </div>
+      <div id="duckStatus" class="dim hidden" role="status"></div>
+    </div>
     <div id="chatChips" aria-label="Quick prompts"></div>
     <div id="chatCount" class="dim"></div>
     <button id="chatOptsBtn">⚙ Chat options</button>
@@ -299,6 +310,7 @@ setTimeout(function () {
     </div>
     <label class="ctx-toggle"><input type="checkbox" id="agentToggle"> 🤖 Agent mode: multi-step edits, reviewed before saving</label>
     <label class="ctx-toggle"><input type="checkbox" id="planToggle"> 📝 Plan mode: research only, written plan first, nothing edited until you approve the plan</label>
+    <label class="ctx-toggle"><input type="checkbox" id="duckToggle"> 🦆 Rubber duck: talk the problem through out loud - Ghost listens, reflects back what it heard and asks one clarifying question at a time. It never writes code or touches files in this mode, and Agent mode, Plan mode and slash commands are off while the duck is on</label>
     <label class="ctx-toggle">🛡 Agent RUN policy:
       <select id="agentPolicySel">
         <option value="each">Approve every command</option>
