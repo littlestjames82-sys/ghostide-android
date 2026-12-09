@@ -43407,6 +43407,294 @@ async function openPlugins() {
   box.appendChild(rs);
 }
 $("toolPluginsManage").onclick = openPlugins;
+var TG_DEFAULT_CATALOG_URL = "https://raw.githubusercontent.com/littlestjames82-sys/ghostide-templates/main/catalog.json";
+var TG_OFFLINE_TEXT = "Studio catalog unavailable - showing the bundled templates only. Reopen this panel to retry.";
+var TG_REMOTE_LABEL = "from the studio catalog (downloaded)";
+var TG_BUNDLED_LABEL = "Bundled with GhostIDE";
+var TG_CACHE_KEY = "ghostide-templates-catalog";
+var TG_URL_KEY = "ghostide-templates-catalog-url";
+function tgByteSize(s) {
+  const str = String(s == null ? "" : s);
+  let n = 0;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    if (c < 128) n += 1;
+    else if (c < 2048) n += 2;
+    else if (c >= 55296 && c <= 56319) {
+      n += 4;
+      i++;
+    } else n += 3;
+  }
+  return n;
+}
+function tgVarNames(text) {
+  const out = [];
+  const re = /\{\{([a-zA-Z0-9_]+)\}\}/g;
+  let m;
+  const s = String(text == null ? "" : text);
+  while ((m = re.exec(s)) !== null)
+    if (!out.includes(m[1])) out.push(m[1]);
+  return out;
+}
+function tgVarsFor(projectName, dateStr) {
+  const name = String(projectName || "");
+  return {
+    project_name: name,
+    name,
+    pkg: name.replace(/-/g, "_"),
+    year: String(dateStr || "").slice(0, 4),
+    date: String(dateStr || "")
+  };
+}
+function tgSubstitute(text, vars) {
+  const used = [], unknown = [];
+  const out = String(text == null ? "" : text).replace(
+    /\{\{([a-zA-Z0-9_]+)\}\}/g,
+    (whole, key) => {
+      if (vars && Object.prototype.hasOwnProperty.call(
+        vars,
+        key
+      )) {
+        if (!used.includes(key)) used.push(key);
+        return String(vars[key]);
+      }
+      if (!unknown.includes(key)) unknown.push(key);
+      return whole;
+    }
+  );
+  return { text: out, used, unknown };
+}
+function tgEntryFromLegacy(t) {
+  const files = (t.files || []).map(([p, c]) => ({
+    path: p,
+    size: tgByteSize(c)
+  }));
+  const vars = [];
+  const grab = (s) => {
+    for (const v of tgVarNames(s))
+      if (!vars.includes(v)) vars.push(v);
+  };
+  grab(t.main || "");
+  grab(t.starter || "");
+  for (const [p, c] of t.files || []) {
+    grab(p);
+    grab(c);
+  }
+  let total = 0;
+  for (const f of files) total += f.size;
+  return {
+    id: t.id,
+    name: t.label,
+    description: t.blurb,
+    source: "bundled",
+    main: t.main || "",
+    starter: t.starter || "",
+    variables: vars,
+    files,
+    totalSize: total
+  };
+}
+function tgCatalogBase(url) {
+  const s = String(url || "");
+  const i = s.lastIndexOf("/");
+  return i >= 0 ? s.slice(0, i + 1) : s + "/";
+}
+function tgFileUrl(catalogUrl, entry, file) {
+  const enc = (s) => s.split("/").map(
+    encodeURIComponent
+  ).join("/");
+  return tgCatalogBase(catalogUrl) + "templates/" + encodeURIComponent(entry.id) + "/" + enc(file.path);
+}
+function tgHostOf(url) {
+  const m = String(url || "").match(
+    /^[a-z]+:\/\/([^/:?#]+)/i
+  );
+  return m ? m[1] : String(url || "");
+}
+function tgStatusLine(fetchedAtMs, url) {
+  return "Catalog updated " + new Date(fetchedAtMs).toLocaleString() + " \xB7 from " + tgHostOf(url);
+}
+function tgParseCatalog(text) {
+  let doc;
+  try {
+    doc = JSON.parse(String(text || ""));
+  } catch (e) {
+    return {
+      ok: false,
+      error: "catalog is not valid JSON: " + e.message
+    };
+  }
+  if (!doc || typeof doc !== "object" || !Array.isArray(doc.templates))
+    return {
+      ok: false,
+      error: "catalog has no templates list"
+    };
+  const entries = [];
+  for (const raw of doc.templates) {
+    const bad = (why) => ({
+      ok: false,
+      error: "catalog entry " + (raw && raw.id || "?") + ": " + why
+    });
+    if (!raw || typeof raw !== "object") return bad("not an object");
+    if (typeof raw.id !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(raw.id))
+      return bad("id is missing or invalid");
+    if (typeof raw.name !== "string" || !raw.name)
+      return bad("name is missing");
+    if (!Array.isArray(raw.files) || !raw.files.length)
+      return bad("files list is empty");
+    const files = [];
+    let total = 0;
+    for (const f of raw.files) {
+      if (!f || typeof f.path !== "string" || !f.path || f.path.startsWith("/") || f.path.includes("\\") || f.path.split("/").includes(".."))
+        return bad("a file path is not a safe relative path");
+      if (typeof f.size !== "number" || !(f.size >= 0) || Math.floor(f.size) !== f.size)
+        return bad("file " + f.path + " has no valid size");
+      files.push({ path: f.path, size: f.size });
+      total += f.size;
+    }
+    entries.push({
+      id: raw.id,
+      name: raw.name,
+      description: typeof raw.description === "string" ? raw.description : "",
+      source: "remote",
+      main: typeof raw.main === "string" ? raw.main : "",
+      starter: typeof raw.starter === "string" ? raw.starter : "",
+      variables: Array.isArray(raw.variables) ? raw.variables.filter(
+        (v) => typeof v === "string"
+      ) : [],
+      files,
+      totalSize: total
+    });
+  }
+  return { ok: true, entries };
+}
+function tgVerifyDownload(text, file) {
+  const actual = tgByteSize(text);
+  return {
+    ok: actual === file.size,
+    actual,
+    expected: file.size
+  };
+}
+async function tgFetchCatalog(fetchText, url, nowMs) {
+  let r;
+  try {
+    r = await fetchText(url);
+  } catch (e) {
+    return {
+      ok: false,
+      error: "catalog fetch failed: " + String(e && e.message || e)
+    };
+  }
+  if (!r || r.status !== 200)
+    return {
+      ok: false,
+      error: "catalog fetch failed: HTTP " + (r ? r.status : "no response")
+    };
+  const parsed = tgParseCatalog(r.text);
+  if (!parsed.ok) return parsed;
+  return {
+    ok: true,
+    entries: parsed.entries,
+    fetchedAt: nowMs,
+    text: r.text
+  };
+}
+async function tgFetchTemplateFiles(fetchText, catalogUrl, entry) {
+  const contents = {};
+  for (const f of entry.files) {
+    const url = tgFileUrl(catalogUrl, entry, f);
+    let r;
+    try {
+      r = await fetchText(url);
+    } catch (e) {
+      return {
+        ok: false,
+        file: f.path,
+        error: "download failed for " + f.path + ": " + String(e && e.message || e)
+      };
+    }
+    if (!r || r.status !== 200)
+      return {
+        ok: false,
+        file: f.path,
+        error: "download failed for " + f.path + ": HTTP " + (r ? r.status : "no response")
+      };
+    const v = tgVerifyDownload(r.text, f);
+    if (!v.ok)
+      return {
+        ok: false,
+        file: f.path,
+        expected: v.expected,
+        actual: v.actual,
+        error: "size mismatch for " + f.path + ": catalog says " + v.expected + " bytes, download was " + v.actual + " bytes - install aborted, nothing written"
+      };
+    contents[f.path] = r.text;
+  }
+  return { ok: true, contents };
+}
+function tgScaffoldPlan(entry, contents, vars) {
+  const files = [], notes = [];
+  for (const f of entry.files) {
+    const raw = contents[f.path];
+    if (typeof raw !== "string")
+      return {
+        ok: false,
+        error: "no content for " + f.path
+      };
+    const p = tgSubstitute(f.path, vars);
+    const c = tgSubstitute(raw, vars);
+    for (const u of p.unknown.concat(c.unknown))
+      if (!notes.includes(u)) notes.push(u);
+    files.push({
+      path: p.text,
+      content: c.text,
+      size: tgByteSize(c.text)
+    });
+  }
+  return { ok: true, files, unknownVars: notes };
+}
+function tgFindClash(filePaths, name) {
+  const prefix = String(name || "") + "/";
+  for (const p of filePaths || [])
+    if (typeof p === "string" && p.startsWith(prefix))
+      return p;
+  return null;
+}
+function tgInstallPlan(entry) {
+  return {
+    files: entry.files.map((f) => ({
+      path: f.path,
+      size: f.size
+    })),
+    total: entry.totalSize
+  };
+}
+if (typeof window !== "undefined")
+  window.__ghostTemplates = {
+    TG_DEFAULT_CATALOG_URL,
+    TG_OFFLINE_TEXT,
+    TG_REMOTE_LABEL,
+    TG_BUNDLED_LABEL,
+    TG_CACHE_KEY,
+    TG_URL_KEY,
+    tgByteSize,
+    tgVarNames,
+    tgVarsFor,
+    tgSubstitute,
+    tgEntryFromLegacy,
+    tgCatalogBase,
+    tgFileUrl,
+    tgHostOf,
+    tgStatusLine,
+    tgParseCatalog,
+    tgVerifyDownload,
+    tgFetchCatalog,
+    tgFetchTemplateFiles,
+    tgScaffoldPlan,
+    tgFindClash,
+    tgInstallPlan
+  };
 var TEMPLATES = [
   {
     id: "python-cli",
@@ -43627,6 +43915,77 @@ works), then:
     ]
   },
   {
+    id: "pwa-starter",
+    label: "PWA starter",
+    blurb: "installable web app skeleton (manifest + service worker)",
+    main: "index.html",
+    starter: "This is {{name}}, a new installable web app. Read index.html, manifest.json and sw.js, then help me turn the placeholder page into the real thing.",
+    files: [
+      ["index.html", `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#171a21">
+<title>{{name}}</title>
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>{{name}}</h1>
+  <p>An installable web app. Edit this page, then
+  serve the folder over https (or localhost) and use
+  the browser's Install / Add to Home Screen.</p>
+</main>
+<script>
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js");
+}
+<\/script>
+</body>
+</html>
+`],
+      ["manifest.json", `{
+  "name": "{{name}}",
+  "short_name": "{{name}}",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#171a21"
+}
+`],
+      ["sw.js", `// {{name}} service worker: cache-first for the
+// app shell. Bump CACHE when the shell changes.
+const CACHE = "{{name}}-v1";
+const SHELL = ["./", "./index.html", "./style.css",
+  "./manifest.json"];
+self.addEventListener("install", (e) => {
+  e.waitUntil(caches.open(CACHE)
+    .then((c) => c.addAll(SHELL)));
+});
+self.addEventListener("fetch", (e) => {
+  e.respondWith(caches.match(e.request)
+    .then((hit) => hit || fetch(e.request)));
+});
+`],
+      ["style.css", `body {
+  font-family: system-ui, sans-serif;
+  margin: 0 auto; max-width: 44rem; padding: 1rem;
+  line-height: 1.55; color: #1c1e24; background: #fafafc;
+}
+`],
+      ["README.md", `# {{name}}
+
+An installable web app (PWA) skeleton: manifest.json
++ sw.js + a page that registers the worker. Browsers
+offer install only from a secure context (https, or
+localhost on the device). GhostIDE's own Make it a
+PWA wizard can audit and extend this setup.
+`]
+    ]
+  },
+  {
     id: "blank",
     label: "Blank",
     blurb: "just a README and a starter prompt",
@@ -43640,19 +43999,131 @@ A fresh project. Ask Ghost where to start, or just start.
     ]
   }
 ];
-function openTemplates() {
-  hideTools();
-  $("todoTitle").textContent = "New project from template";
+var tgState = {
+  entries: null,
+  fetchedAt: 0,
+  url: "",
+  error: "",
+  loading: false
+};
+function tgCatalogUrl() {
+  try {
+    return localStorage.getItem(TG_URL_KEY) || TG_DEFAULT_CATALOG_URL;
+  } catch (e) {
+    return TG_DEFAULT_CATALOG_URL;
+  }
+}
+async function tgFetchText(url) {
+  const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const t = ctl ? setTimeout(() => ctl.abort(), 1e4) : null;
+  try {
+    const r = await fetch("/api/http", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        method: "GET",
+        url,
+        headers: { "User-Agent": "GhostIDE-Templates" }
+      }),
+      signal: ctl ? ctl.signal : void 0
+    });
+    const d = await r.json();
+    if (d.error) throw new Error(d.error);
+    return { status: d.status, text: d.body || "" };
+  } finally {
+    if (t) clearTimeout(t);
+  }
+}
+function tgCacheLoad() {
+  try {
+    const raw = localStorage.getItem(TG_CACHE_KEY);
+    if (!raw) return null;
+    const c = JSON.parse(raw);
+    if (!c || typeof c.fetchedAt !== "number" || typeof c.body !== "string") return null;
+    const parsed = tgParseCatalog(c.body);
+    if (!parsed.ok) return null;
+    return {
+      entries: parsed.entries,
+      fetchedAt: c.fetchedAt,
+      url: c.url || ""
+    };
+  } catch (e) {
+    return null;
+  }
+}
+function tgCacheSave(url, body, fetchedAt) {
+  try {
+    localStorage.setItem(TG_CACHE_KEY, JSON.stringify(
+      { url, body, fetchedAt }
+    ));
+  } catch (e) {
+  }
+}
+function tgRow(text, cls) {
+  const row = document.createElement("div");
+  row.className = cls || "findRow";
+  row.textContent = text;
+  return row;
+}
+function tgCard(entry, sourceTag) {
+  const box = document.createElement("div");
+  box.className = "findRow";
+  const head = document.createElement("div");
+  head.textContent = "\u{1F4C1} " + entry.name + "  \xB7  " + sourceTag;
+  box.appendChild(head);
+  if (entry.description) {
+    const d = document.createElement("div");
+    d.className = "dim";
+    d.textContent = entry.description;
+    box.appendChild(d);
+  }
+  const meta = document.createElement("div");
+  meta.className = "dim";
+  meta.textContent = entry.files.length + " files \xB7 " + entry.totalSize + " bytes";
+  box.appendChild(meta);
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = "Install\u2026";
+  btn.onclick = () => tgStartInstall(entry);
+  box.appendChild(btn);
+  return box;
+}
+function tgRenderGallery() {
   const box = $("todoResults");
   box.innerHTML = "";
-  $("todoPanel").classList.remove("hidden");
-  for (const t of TEMPLATES) {
-    const row = document.createElement("div");
-    row.className = "findRow";
-    row.textContent = "\u{1F4C1} " + t.label + " - " + t.blurb;
-    row.onclick = () => createFromTemplate(t);
-    box.appendChild(row);
+  box.appendChild(tgRow("Bundled with GhostIDE", "dim"));
+  for (const t of TEMPLATES)
+    box.appendChild(tgCard(
+      tgEntryFromLegacy(t),
+      TG_BUNDLED_LABEL
+    ));
+  box.appendChild(tgRow("Studio catalog", "dim"));
+  if (tgState.loading) {
+    box.appendChild(tgRow("Fetching the studio catalog\u2026"));
+  } else if (tgState.entries) {
+    box.appendChild(tgRow(tgStatusLine(
+      tgState.fetchedAt,
+      tgState.url
+    )));
+    if (tgState.error)
+      box.appendChild(tgRow("\u26A0 " + tgState.error));
+    for (const e of tgState.entries)
+      box.appendChild(tgCard(e, TG_REMOTE_LABEL));
+  } else {
+    box.appendChild(tgRow("\u26A0 " + (tgState.error ? tgState.error + " - " : "") + TG_OFFLINE_TEXT));
   }
+  const src = tgRow("Catalog source: " + tgCatalogUrl() + " (change)", "");
+  src.onclick = () => {
+    const u = prompt("Studio catalog URL:", tgCatalogUrl());
+    if (!u || !u.trim()) return;
+    try {
+      localStorage.setItem(TG_URL_KEY, u.trim());
+      localStorage.removeItem(TG_CACHE_KEY);
+    } catch (e) {
+    }
+    openTemplates();
+  };
+  box.appendChild(src);
   for (const t of userTemplates()) {
     const row = document.createElement("div");
     row.className = "findRow";
@@ -43660,6 +44131,174 @@ function openTemplates() {
     row.onclick = () => createFromTemplate(t);
     box.appendChild(row);
   }
+}
+async function tgLoadCatalog() {
+  const url = tgCatalogUrl();
+  tgState = {
+    entries: null,
+    fetchedAt: 0,
+    url,
+    error: "",
+    loading: true
+  };
+  tgRenderGallery();
+  const res = await tgFetchCatalog(
+    tgFetchText,
+    url,
+    Date.now()
+  );
+  if (res.ok) {
+    tgState = {
+      entries: res.entries,
+      fetchedAt: res.fetchedAt,
+      url,
+      error: "",
+      loading: false
+    };
+    tgCacheSave(url, res.text, res.fetchedAt);
+  } else {
+    const cached = tgCacheLoad();
+    if (cached && cached.url === url) {
+      tgState = {
+        entries: cached.entries,
+        fetchedAt: cached.fetchedAt,
+        url,
+        error: "Could not refresh (" + res.error + ") - showing the cached copy.",
+        loading: false
+      };
+    } else {
+      tgState = {
+        entries: null,
+        fetchedAt: 0,
+        url,
+        error: res.error,
+        loading: false
+      };
+    }
+  }
+  tgRenderGallery();
+}
+function openTemplates() {
+  hideTools();
+  $("todoTitle").textContent = "New project from template";
+  $("todoPanel").classList.remove("hidden");
+  tgLoadCatalog();
+}
+function tgAskProjectName(defId) {
+  let name = prompt("Project name (letters, numbers, dashes):", defId);
+  if (!name) return null;
+  name = name.trim().toLowerCase().replace(/[^a-z0-9-_]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!name) {
+    alert("That name has no usable characters in it.");
+    return null;
+  }
+  return name;
+}
+async function tgCheckTarget(name) {
+  try {
+    const fr = await fetch("/api/files");
+    const fd = await fr.json();
+    const clash = tgFindClash(
+      (fd.files || []).map((f) => f.path),
+      name
+    );
+    if (clash)
+      return "A folder named " + name + " already has files here (" + clash + "). Pick another name.";
+  } catch (e) {
+  }
+  return "";
+}
+async function tgStartInstall(entry) {
+  if (sshRefuse()) return;
+  const name = tgAskProjectName(entry.id);
+  if (!name) return;
+  const clash = await tgCheckTarget(name);
+  if (clash) {
+    alert(clash);
+    return;
+  }
+  let contents = null;
+  if (entry.source === "remote") {
+    const dl = await tgFetchTemplateFiles(
+      tgFetchText,
+      tgCatalogUrl(),
+      entry
+    );
+    if (!dl.ok) {
+      alert(dl.error);
+      return;
+    }
+    contents = dl.contents;
+  } else {
+    contents = {};
+    for (const t of TEMPLATES)
+      if (t.id === entry.id)
+        for (const [p, c] of t.files) contents[p] = c;
+  }
+  tgShowInstallConfirm(entry, name, contents);
+}
+function tgShowInstallConfirm(entry, name, contents) {
+  const box = $("todoResults");
+  box.textContent = "";
+  const srcLabel = entry.source === "remote" ? TG_REMOTE_LABEL : TG_BUNDLED_LABEL;
+  box.appendChild(tgRow("Install " + entry.name + " as " + name + "/ ?", ""));
+  box.appendChild(tgRow("Source: " + srcLabel));
+  const plan = tgInstallPlan(entry);
+  for (const f of plan.files)
+    box.appendChild(tgRow("  " + f.path + "  \xB7  " + f.size + " bytes"));
+  box.appendChild(tgRow("Total: " + plan.total + " bytes. Nothing runs during install - these are just files, written through the normal save path."));
+  if (entry.variables && entry.variables.length)
+    box.appendChild(tgRow("Variables substituted: " + entry.variables.map((v) => "{{" + v + "}}").join(", ")));
+  const go = document.createElement("button");
+  go.type = "button";
+  go.textContent = "Create project";
+  go.onclick = () => tgDoInstall(entry, name, contents);
+  box.appendChild(go);
+  const back = document.createElement("button");
+  back.type = "button";
+  back.textContent = "Back";
+  back.onclick = () => tgRenderGallery();
+  box.appendChild(back);
+}
+async function tgDoInstall(entry, name, contents) {
+  const vars = tgVarsFor(
+    name,
+    (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)
+  );
+  const plan = tgScaffoldPlan(entry, contents, vars);
+  const box = $("todoResults");
+  if (!plan.ok) {
+    box.replaceChildren(tgRow("\u26A0 " + plan.error));
+    return;
+  }
+  const written = [];
+  for (const f of plan.files) {
+    const d = await postJson("/api/file", {
+      path: name + "/" + f.path,
+      content: f.content
+    });
+    if (d.error) {
+      box.replaceChildren(tgRow("\u26A0 Install stopped: " + d.error + " - " + written.length + " of " + plan.files.length + " files were written to " + name + "/ (" + (written.join(", ") || "none") + "). The folder is partially installed; delete it or pick another name to retry."));
+      return;
+    }
+    written.push(f.path);
+  }
+  await loadFiles();
+  $("todoPanel").classList.add("hidden");
+  const mainPath = entry.main ? name + "/" + tgSubstitute(entry.main, vars).text : "";
+  if (mainPath) await openFile(mainPath);
+  if (entry.starter) {
+    $("chatText").value = tgSubstitute(
+      entry.starter,
+      vars
+    ).text;
+  }
+  let note = "\u{1F4C1} Created " + name + " from the " + entry.name + " template (" + (entry.source === "remote" ? TG_REMOTE_LABEL : TG_BUNDLED_LABEL) + ").";
+  if (plan.unknownVars.length)
+    note += " Left untouched (unknown variables): " + plan.unknownVars.map((v) => "{{" + v + "}}").join(", ") + ".";
+  if (entry.starter)
+    note += " Its starter prompt is in the chat box - edit it or just press Send.";
+  addMsg("SYSTEM", note);
 }
 async function createFromTemplate(t) {
   let name = prompt("Project name (letters, numbers, dashes):", t.id);

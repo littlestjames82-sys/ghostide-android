@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.70.0",
+   "date": "Dec 9, 2026",
+   "goal": "Template gallery (living)",
+   "summary": "Wave 5. Audit (the evidence the design hangs on): templates already existed as Roadmap G14 - a TEMPLATES array in the web layer (python-cli, python-lib, static-site, node-cli, gguf-tool, blank) rendered as plain rows by "
+  },
+  {
    "version": "3.69.0",
    "date": "Dec 9, 2026",
    "goal": "Export chat/agent session as HTML",
