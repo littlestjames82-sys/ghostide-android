@@ -52,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.66.0";
+    static final String VERSION = "3.67.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -4386,6 +4386,24 @@ public final class IdeServer {
                     return;
                 }
                 if (path.equals("/api/git/diff-all")) {
+                    // v3.67.0: ?staged=1 serves ONLY the
+                    // staged (index) diff, mirroring
+                    // server.py - the ambient commit
+                    // draft describes the staged set.
+                    if ("1".equals(queryParam(query, "staged"))) {
+                        ProcResult gs = gitRun(gitArgs("diff",
+                            "--cached", "--no-color"));
+                        if (gs.code != 0) {
+                            sendJson(out, "{\"repo\":false}");
+                            return;
+                        }
+                        String sdiff = gs.stdout;
+                        if (sdiff.length() > 60000)
+                            sdiff = sdiff.substring(0, 60000);
+                        sendJson(out, "{\"diff\":"
+                            + Json.quote(sdiff) + "}");
+                        return;
+                    }
                     ProcResult gr = gitRun(gitArgs("diff",
                         "HEAD", "--no-color"));
                     if (gr.code != 0)

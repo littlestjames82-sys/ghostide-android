@@ -14870,6 +14870,7 @@ async function refreshGit() {
     scopeEl.textContent = extraRootIds().length ? "Scope: primary root \u201C" + primaryRootName() + "\u201D only - git, run, agent, checkpoints and backups do not cover the other roots." : "";
   }
   if (wsRemote) {
+    cmOnGitRefresh(null);
     $("gitBranch").textContent = SSH_REFUSAL;
     $("gitLog").textContent = "";
     box.textContent = "";
@@ -14879,6 +14880,7 @@ async function refreshGit() {
     const r = await fetch("/api/git/status");
     const d = await r.json();
     lastGitStatus = d;
+    cmOnGitRefresh(d);
     if (!d.repo) {
       $("gitBranch").textContent = "";
       $("gitLog").textContent = "";
@@ -16469,6 +16471,8 @@ $("commitBtn").onclick = async () => {
     alert(d.error);
     return;
   }
+  cmSig = "";
+  cmDispatch({ t: "reset" });
   actRecord("commit", {});
   tlNoteLanded();
   $("commitMsg").value = "";
@@ -25149,39 +25153,344 @@ async function refreshTodoChip() {
   }
 }
 $("todoChip").onclick = () => $("toolTodos").click();
-$("gitAiMsg").onclick = async () => {
-  const btn = $("gitAiMsg");
-  if (!modelUp) {
-    alert("Start the model first.");
+var CM_DEBOUNCE_MS = 1200;
+var CM_DIFF_BUDGET = 12e3;
+var CM_DIFF_CEILING = 6e4;
+var CM_BODY_MIN = 4e3;
+var CM_CONVENTIONAL = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]*\))?!?:\s+\S/;
+function cmFnv(text) {
+  let h = 2166136261;
+  const s = String(text || "");
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return ("0000000" + h.toString(16)).slice(-8);
+}
+function cmFingerprint(diff) {
+  return cmFnv(diff);
+}
+function cmStagedEntries(status) {
+  return (status && status.changes || []).filter((c) => c.index !== " " && c.index !== "?");
+}
+function cmStagedSig(status) {
+  return cmStagedEntries(status).map((c) => c.path + ":" + c.index + c.worktree).sort().join("|");
+}
+function cmStyle(subjects) {
+  const subs = (subjects || []).filter((s) => s && s.trim()).slice(0, 10);
+  if (!subs.length) return {
+    conventional: false,
+    seen: 0,
+    instruction: "No recent commits to learn the style from: write a plain descriptive subject line with no prefix."
+  };
+  const hits = subs.filter((s) => CM_CONVENTIONAL.test(s)).length;
+  const conventional = subs.length >= 2 && hits * 2 >= subs.length;
+  return {
+    conventional,
+    seen: subs.length,
+    instruction: conventional ? "Match this project's own style: its recent commits use Conventional Commits prefixes (feat:, fix:, chore: and the like) - use the fitting prefix." : "Match this project's own style: its recent commits use plain descriptive subject lines with no prefix - do not add a Conventional Commits prefix."
+  };
+}
+function cmBuildPrompt(diff, subjects) {
+  if (!diff || !diff.trim())
+    return { ok: false, reason: "nothing is staged" };
+  if (diff.length > CM_DIFF_CEILING)
+    return {
+      ok: false,
+      reason: "the staged diff is too large to summarize (" + diff.length + " characters)"
+    };
+  const truncated = diff.length > CM_DIFF_BUDGET;
+  const body = diff.length >= CM_BODY_MIN;
+  const style = cmStyle(subjects);
+  const subs = (subjects || []).filter((s) => s && s.trim()).slice(0, 5);
+  const system = "You write git commit messages. Reply with the commit message only - no quotes, no explanation, no code fences. " + style.instruction;
+  let user = "Write a commit message for this staged diff.\n" + (body ? "The change is large: give a subject line, then a blank line, then a short body (a few lines) saying what changed and why.\n" : "Give one subject line only.\n");
+  if (subs.length)
+    user += "\nRecent commit subjects (newest first):\n" + subs.map((s) => "- " + s).join("\n") + "\n";
+  user += "\nStaged diff:\n" + (truncated ? diff.slice(0, CM_DIFF_BUDGET) : diff) + (truncated ? "\n[diff truncated: showing the first " + CM_DIFF_BUDGET + " of " + diff.length + " characters]" : "");
+  return {
+    ok: true,
+    truncated,
+    body,
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: user }
+    ]
+  };
+}
+function cmCleanDraft(raw, allowBody) {
+  const lines = String(raw || "").split("\n").filter((l) => !/^\s*```/.test(l));
+  let i = 0;
+  while (i < lines.length && !lines[i].trim()) i++;
+  if (i >= lines.length) return null;
+  let subject = lines[i].trim().replace(/^commit message\s*:\s*/i, "").replace(/^["'`]+|["'`]+$/g, "").trim();
+  if (!subject) return null;
+  let bodyText = "";
+  if (allowBody) {
+    bodyText = lines.slice(i + 1).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  return {
+    subject,
+    body: bodyText,
+    text: subject + (bodyText ? "\n\n" + bodyText : "")
+  };
+}
+function cmInit() {
+  return {
+    phase: "idle",
+    fp: "",
+    dismissedFp: "",
+    draft: "",
+    reason: ""
+  };
+}
+function cmReduce(st, ev) {
+  const s = Object.assign({}, st || cmInit());
+  if (!ev || !ev.t) return s;
+  switch (ev.t) {
+    case "reset":
+      return cmInit();
+    case "staged": {
+      if (!ev.has) {
+        if (s.phase !== "off") return cmInit();
+        s.fp = "";
+        return s;
+      }
+      if (ev.fp === s.fp) return s;
+      s.fp = ev.fp;
+      if (s.phase === "off") return s;
+      s.draft = "";
+      s.reason = "";
+      s.phase = ev.fp === s.dismissedFp ? "dismissed" : "waiting";
+      return s;
+    }
+    case "typed":
+      s.phase = "off";
+      s.draft = "";
+      s.reason = "";
+      return s;
+    case "boxEmpty":
+      if (s.phase !== "off") return s;
+      s.phase = !s.fp ? "idle" : s.fp === s.dismissedFp ? "dismissed" : "waiting";
+      return s;
+    case "genstart":
+      if (s.phase === "waiting") s.phase = "generating";
+      return s;
+    case "generated":
+      if (s.phase !== "generating") return s;
+      s.phase = "ghost";
+      s.draft = ev.text || "";
+      s.reason = "";
+      return s;
+    case "genfail":
+      if (s.phase !== "generating") return s;
+      s.phase = "unavailable";
+      s.reason = ev.reason || "unknown error";
+      return s;
+    case "accept":
+      if (s.phase !== "ghost") return s;
+      s.phase = "off";
+      s.draft = "";
+      return s;
+    case "dismiss":
+      if (s.phase === "ghost" || s.phase === "unavailable" || s.phase === "waiting") {
+        s.phase = "dismissed";
+        s.dismissedFp = s.fp;
+        s.draft = "";
+        s.reason = "";
+      }
+      return s;
+    case "regen":
+      if (s.phase === "ghost" || s.phase === "unavailable" || s.phase === "dismissed") {
+        s.phase = "waiting";
+        s.dismissedFp = "";
+        s.draft = "";
+        s.reason = "";
+      }
+      return s;
+  }
+  return s;
+}
+window.__ghostCommitMsg = {
+  CM_DEBOUNCE_MS,
+  CM_DIFF_BUDGET,
+  CM_DIFF_CEILING,
+  CM_BODY_MIN,
+  cmFnv,
+  cmFingerprint,
+  cmStagedEntries,
+  cmStagedSig,
+  cmStyle,
+  cmBuildPrompt,
+  cmCleanDraft,
+  cmInit,
+  cmReduce
+};
+var cmState = null;
+var cmTimer = 0;
+var cmSig = "";
+function cmS() {
+  if (!cmState) cmState = cmInit();
+  return cmState;
+}
+function cmDispatch(ev) {
+  cmState = cmReduce(cmS(), ev);
+  cmRender();
+}
+function cmRender() {
+  const box = $("commitMsg"), row = $("gitAiRow"), note = $("gitAiNote");
+  if (!box || !row || !note) return;
+  const s = cmS();
+  const showBtn = (id, on) => {
+    const b = $(id);
+    if (b) b.classList.toggle("hidden", !on);
+  };
+  box.classList.toggle("cmGhost", s.phase === "ghost");
+  if (s.phase === "ghost") {
+    box.placeholder = s.draft.split("\n")[0];
+    row.classList.remove("hidden");
+    note.textContent = "\u2728 Draft from the local model, from your staged diff: \u201C" + s.draft + "\u201D - Tab or Use draft to accept it.";
+    showBtn("gitAiUse", true);
+    showBtn("gitAiRegen", true);
+    showBtn("gitAiDismiss", true);
+  } else if (s.phase === "unavailable") {
+    box.placeholder = "Commit message";
+    row.classList.remove("hidden");
+    note.textContent = "AI draft unavailable: " + s.reason;
+    showBtn("gitAiUse", false);
+    showBtn("gitAiRegen", true);
+    showBtn("gitAiDismiss", true);
+  } else if (s.phase === "generating") {
+    box.placeholder = "Commit message";
+    row.classList.remove("hidden");
+    note.textContent = "\u2728 Drafting a commit message from your staged diff\u2026";
+    showBtn("gitAiUse", false);
+    showBtn("gitAiRegen", false);
+    showBtn("gitAiDismiss", false);
+  } else {
+    box.placeholder = "Commit message";
+    row.classList.add("hidden");
+    note.textContent = "";
+  }
+}
+function cmOnGitRefresh(d) {
+  if (wsRemote || !d || !d.repo) {
+    cmSig = "";
+    cmDispatch({ t: "reset" });
     return;
   }
-  btn.disabled = true;
-  btn.textContent = "\u2728 \u2026";
-  try {
-    const r = await fetch("/api/git/diff-all");
-    const d = await r.json();
-    if (d.error) {
-      alert(d.error);
-      return;
-    }
-    if (!d.diff || !d.diff.trim()) {
-      alert("No changes to describe yet.");
-      return;
-    }
-    const msg = await collectChat([
-      { role: "system", content: "You write git commit messages. Reply with ONE short commit message line only - no quotes, no explanation." },
-      { role: "user", content: "Write a commit message for this diff:\n\n" + d.diff.slice(0, 6e3) }
-    ], 60);
-    const clean = msg.trim().split("\n")[0].replace(/^["'`]+|["'`]+$/g, "");
-    if (clean) $("commitMsg").value = clean;
-    else alert("Ghost did not suggest a message.");
-  } catch (e) {
-    alert("AI message failed: " + e);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "\u2728 AI";
+  if (!cmStagedEntries(d).length) {
+    cmSig = "";
+    cmDispatch({ t: "staged", has: false });
+    return;
   }
-};
+  const sig = cmStagedSig(d);
+  if (sig === cmSig) return;
+  cmSig = sig;
+  clearTimeout(cmTimer);
+  cmTimer = setTimeout(
+    () => cmFetchStaged(false),
+    CM_DEBOUNCE_MS
+  );
+}
+async function cmFetchStaged(manual) {
+  if (wsRemote) return;
+  let d;
+  try {
+    const r = await fetch("/api/git/diff-all?staged=1");
+    d = await r.json();
+  } catch (e) {
+    cmDispatch({ t: "genstart" });
+    cmDispatch({
+      t: "genfail",
+      reason: "could not read the staged diff"
+    });
+    return;
+  }
+  if (!d || d.repo === false || !d.diff || !d.diff.trim()) {
+    cmDispatch({ t: "staged", has: false });
+    return;
+  }
+  const fp = cmFingerprint(d.diff);
+  cmDispatch({ t: "staged", fp, has: true });
+  if (cmS().phase !== "waiting") {
+    cmRender();
+    return;
+  }
+  cmDispatch({ t: "genstart" });
+  cmGenerate(d.diff, fp);
+}
+async function cmGenerate(diff, fp) {
+  const fail = (reason) => {
+    if (cmS().fp === fp)
+      cmDispatch({ t: "genfail", reason });
+  };
+  if (!modelUp) {
+    fail("model is not running");
+    return;
+  }
+  let subjects = [];
+  try {
+    const lr = await fetch("/api/git/log");
+    const ld = await lr.json();
+    subjects = (ld.commits || []).map((c) => c.subject);
+  } catch (e) {
+  }
+  const p = cmBuildPrompt(diff, subjects);
+  if (!p.ok) {
+    fail(p.reason);
+    return;
+  }
+  let raw = "";
+  try {
+    raw = await collectChat(p.messages, p.body ? 220 : 80);
+  } catch (e) {
+    fail("the model call failed");
+    return;
+  }
+  if (cmS().fp !== fp || cmS().phase !== "generating")
+    return;
+  const clean = cmCleanDraft(raw, p.body);
+  if (!clean) {
+    fail("the model returned no usable draft");
+    return;
+  }
+  cmDispatch({ t: "generated", text: clean.text });
+}
+function cmAccept() {
+  const s = cmS();
+  if (s.phase !== "ghost") return;
+  $("commitMsg").value = s.draft;
+  cmDispatch({ t: "accept" });
+  $("commitMsg").focus();
+}
+function cmManual() {
+  if (wsRemote) return;
+  const s = cmS();
+  if (s.phase === "off") return;
+  if (s.phase === "ghost" || s.phase === "unavailable" || s.phase === "dismissed")
+    cmDispatch({ t: "regen" });
+  clearTimeout(cmTimer);
+  cmFetchStaged(true);
+}
+$("gitAiMsg").onclick = cmManual;
+$("gitAiUse").onclick = cmAccept;
+$("gitAiRegen").onclick = cmManual;
+$("gitAiDismiss").onclick = () => cmDispatch({ t: "dismiss" });
+$("commitMsg").addEventListener("input", () => {
+  if ($("commitMsg").value)
+    cmDispatch({ t: "typed" });
+  else
+    cmDispatch({ t: "boxEmpty" });
+});
+$("commitMsg").addEventListener("keydown", (e) => {
+  if (cmS().phase !== "ghost") return;
+  if (e.key === "Tab") {
+    e.preventDefault();
+    cmAccept();
+  } else if (e.key === "Escape")
+    cmDispatch({ t: "dismiss" });
+});
 var inlineTarget = null;
 var inlineResult = "";
 function startInlineAi() {

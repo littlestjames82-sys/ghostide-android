@@ -119,7 +119,13 @@ setTimeout(function () {
         <button id="gitReview" title="Pre-commit review: secrets, bug risks, dead code">🔍 Review</button>
         <button id="gitGhostReview" title="GhostReview: plain-English verdict over the working-tree diff, secret-shaped lines flagged, values never shown">🧾 Verdict</button>
         <button id="gitGhostScope" title="GhostScope: what this change touches - changed files, neighbours, covering tests, riskiest-first">🎯 Scope</button>
-        <button id="gitAiMsg" disabled title="Let Ghost write the commit message from the diff (desktop git)">✨ AI</button>
+        <button id="gitAiMsg" disabled title="Draft a commit message from the staged diff with the local model - it appears as ghost text in the message box and is never filled in or committed for you">✨ AI</button>
+      </div>
+      <div id="gitAiRow" class="hidden">
+        <span id="gitAiNote" class="dim"></span>
+        <button id="gitAiUse">Use draft</button>
+        <button id="gitAiRegen">↻ Regenerate</button>
+        <button id="gitAiDismiss">Dismiss</button>
       </div>
       <div id="gitLog" class="dim"></div>
       <div class="ghBtns">

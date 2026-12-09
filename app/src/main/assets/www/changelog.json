@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.67.0",
+   "date": "Dec 9, 2026",
+   "goal": "Ambient AI commit messages",
+   "summary": "Wave 5. Audit (the evidence the design hangs on): the git panel already had a manual \u2728 AI button (gitAiMsg), but it described the WHOLE working-tree diff (/api/git/diff-all = git diff HEAD - staged and unstaged together)"
+  },
+  {
    "version": "3.66.0",
    "date": "Dec 9, 2026",
    "goal": "Smart project switcher",

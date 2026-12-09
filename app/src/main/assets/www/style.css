@@ -489,6 +489,19 @@ body.zen #files, body.zen #chat { display: none; }
   font-size: 12px;
 }
 .git-commit button { padding: 5px 9px; font-size: 12px; }
+/* v3.67.0: the ambient commit draft lives in the
+   placeholder (ghost text) plus this row - the draft
+   is visually distinct and never the input's value. */
+#commitMsg.cmGhost::placeholder {
+  color: var(--accent); font-style: italic; opacity: .8;
+}
+#gitAiRow {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  align-items: center; margin-top: 4px;
+}
+#gitAiRow.hidden { display: none; }
+#gitAiRow button { padding: 3px 8px; font-size: 11px; }
+#gitAiNote { flex: 1 1 200px; font-size: 11px; }
 #findPanel, #diffPanel {
   position: fixed; z-index: 70; top: 64px; right: 12px;
   width: min(430px, 94vw); background: var(--float); border: 1px solid var(--line);
