@@ -1834,6 +1834,20 @@ public class MainActivity extends Activity {
     }
 
     public class NativeBridge {
+        /* v3.68.0: the battery state for the web
+           layer's battery-saver auto-arm - the same
+           sticky-intent reads (batteryPct /
+           batteryCharging) the M6 phone guard's
+           warnings use, formatted by the pure
+           BatterySaver so the JVM suite pins the
+           shape. "" when the battery cannot be read;
+           the page treats that as no signal. */
+        @android.webkit.JavascriptInterface
+        public String batteryState() {
+            return BatterySaver.stateJson(batteryPct(),
+                batteryCharging());
+        }
+
         /* Roadmap G40: the OS thermal status (0 none ..
            6 shutdown), or -1 where unavailable. Read by
            the frontend's generation thermal guard. */

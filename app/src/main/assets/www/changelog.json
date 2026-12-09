@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.68.0",
+   "date": "Dec 9, 2026",
+   "goal": "Battery-saver generation profile",
+   "summary": "Wave 5. Audit (the evidence the design hangs on): the generation knobs that actually exist are narrower than the queue title assumed. On the phone, the JNI bridge (LlamaBrain.nativeGenerate) takes only maxTokens + temper"
+  },
+  {
    "version": "3.67.0",
    "date": "Dec 9, 2026",
    "goal": "Ambient AI commit messages",

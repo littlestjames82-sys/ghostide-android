@@ -270,7 +270,7 @@ setTimeout(function () {
   <div id="dragChat" class="dragHandle" title="Drag or use arrow keys to resize the chat pane" tabindex="0" role="separator" aria-orientation="vertical" aria-label="Resize chat pane" aria-valuemin="150" aria-valuemax="560" aria-valuenow="360"></div>
   <aside id="chat" aria-label="Ghost chat">
     <div id="sheetGrip" aria-hidden="true"></div>
-    <div class="panel-head"><span id="chatHeadTxt">GHOST CHAT</span> <span><select id="chatModelSel" aria-label="Chat model" class="modelsel" title="Chat model - switch without losing this conversation"><option value="">model…</option></select> <span id="chatModelState" class="dim"></span> <button id="fsDown" title="Smaller chat text">A-</button> <button id="fsUp" title="Bigger chat text">A+</button> <button id="chatCollapseBtn" title="Collapse chat (wide screens)" aria-label="Collapse chat pane">»</button> <button id="chatToggle" aria-label="Collapse chat">▾</button></span></div>
+    <div class="panel-head"><span id="chatHeadTxt">GHOST CHAT</span> <span><select id="chatModelSel" aria-label="Chat model" class="modelsel" title="Chat model - switch without losing this conversation"><option value="">model…</option></select> <span id="chatModelState" class="dim"></span> <span id="battSaverChip" class="dim hidden" title="Battery saver generation is on: replies are capped and autocomplete is paused (Settings explains the profile)">🍃 battery saver</span> <button id="fsDown" title="Smaller chat text">A-</button> <button id="fsUp" title="Bigger chat text">A+</button> <button id="chatCollapseBtn" title="Collapse chat (wide screens)" aria-label="Collapse chat pane">»</button> <button id="chatToggle" aria-label="Collapse chat">▾</button></span></div>
     <div id="chatLog" role="log" aria-live="polite" aria-label="Chat messages"></div>
     <button id="jumpLatest" class="hidden">↓ Latest</button>
     <div id="chatImgStrip" class="hidden" aria-label="Attached images"></div>
@@ -1160,6 +1160,10 @@ setTimeout(function () {
   <label><input type="checkbox" id="setShort"> Short answers (same choice as Answer length: Short)</label>
   <label>Custom answer length (tokens, when length is Custom)
     <input type="number" id="setCustomTokens" min="128" max="2048" step="64"></label>
+  <label><input type="checkbox" id="setBattSaver"> Battery saver generation</label>
+  <div id="battSaverLine" class="dim"></div>
+  <label><input type="checkbox" id="setBattSaverAuto"> <span id="battSaverAutoTxt">Turn on automatically when the battery is low</span></label>
+  <div id="battSaverState" class="dim"></div>
   <label>Project context budget (tokens)
     <select id="setSliceBudget">
       <option value="3000">Lean 3,000</option>

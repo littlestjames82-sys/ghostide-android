@@ -4704,6 +4704,8 @@ var settings = Object.assign(
     agentMaxSteps: 50,
     agentStepsChosen: false,
     lsp: true,
+    battSaver: false,
+    battSaverAuto: false,
     activityLog: true
   },
   JSON.parse(localStorage.getItem("ghostide-settings") || "{}")
@@ -4720,6 +4722,47 @@ settings.autosave = autosaveMode(settings.autosave);
 function saveSettings() {
   settings.autosave = autosaveMode(settings.autosave);
   localStorage.setItem("ghostide-settings", JSON.stringify(settings));
+}
+var BS_MAX_TOKENS = 512;
+var BS_TOKEN_CEILING = 2048;
+var BS_AUTO_THRESHOLD = 20;
+function bsCapTokens(normal, on) {
+  const n = parseInt(normal, 10);
+  if (!isFinite(n)) return normal;
+  return on ? Math.min(n, BS_MAX_TOKENS) : n;
+}
+function bsAutoShouldArm(pct, charging, suppressed) {
+  return typeof pct === "number" && isFinite(pct) && pct >= 0 && pct <= 100 && pct <= BS_AUTO_THRESHOLD && !charging && !suppressed;
+}
+function bsAutoRecovered(pct) {
+  return typeof pct === "number" && isFinite(pct) && pct > BS_AUTO_THRESHOLD;
+}
+function bsProfileLine() {
+  return "While on: chat replies and agent steps are capped at " + BS_MAX_TOKENS + " tokens (your length settings can ask for up to " + BS_TOKEN_CEILING + "), and editor autocomplete is paused. It applies from the next reply - a reply already streaming keeps the settings it started with. It only changes how much the model generates; it matters most on battery-powered devices.";
+}
+function bsAutoLine() {
+  return "Turn battery saver on automatically when this phone's battery is at " + BS_AUTO_THRESHOLD + "% or lower and not charging. It then stays on until you turn Battery saver generation off. (Phone only; checked when the app starts and before each reply.)";
+}
+function bsChipText(auto) {
+  return auto ? "\u{1F343} battery saver (auto)" : "\u{1F343} battery saver";
+}
+function bsAutoNote(pct) {
+  return "\u{1F343} Battery saver is on: the battery is at " + pct + "% and not charging, so replies are capped at " + BS_MAX_TOKENS + " tokens and autocomplete is paused. Turn Battery saver generation off in Settings to stop.";
+}
+try {
+  window.__ghostBattSaver = {
+    BS_MAX_TOKENS,
+    BS_TOKEN_CEILING,
+    BS_AUTO_THRESHOLD,
+    bsCapTokens,
+    bsAutoShouldArm,
+    bsAutoRecovered,
+    bsProfileLine,
+    bsAutoLine,
+    bsChipText,
+    bsAutoNote
+  };
+} catch (e) {
 }
 var breakpoints = /* @__PURE__ */ new Map();
 try {
@@ -8413,6 +8456,10 @@ var infillSeq = 0;
 function scheduleInfill(v) {
   if (!modelUp) return;
   if (!settings.autocomplete) return;
+  if (bsActive()) {
+    $("autocompleteState").textContent = "autocomplete: paused (battery saver)";
+    return;
+  }
   if (v && v.state && !infillAllowedForLength(v.state.doc.length)) return;
   clearTimeout(infillTimer);
   $("autocompleteState").textContent = "autocomplete: thinking\u2026";
@@ -9713,6 +9760,8 @@ $("draftDiscard").onclick = () => {
 $("acceptChip").onclick = () => acceptGhost(view);
 $("settingsBtn").onclick = () => {
   $("settingsPanel").classList.toggle("hidden");
+  bsMaybeAutoArm(false);
+  bsSyncUi();
   refreshModelDl();
   refreshLlamaDl();
   refreshEmbedDl();
@@ -10569,11 +10618,14 @@ var chatModelSwitcher = msCreateSwitcher({
     saveHistory();
   },
   setLock: setModelSwitchLock,
-  reserveTokens: () => answerMaxTokens(
-    settings.chatLength,
-    settings.shortAnswers,
-    BEHAVIOR.chat.maxTokens,
-    settings.customTokens
+  reserveTokens: () => bsCapTokens(
+    answerMaxTokens(
+      settings.chatLength,
+      settings.shortAnswers,
+      BEHAVIOR.chat.maxTokens,
+      settings.customTokens
+    ),
+    bsActive()
   ),
   systemAllowance: () => 1200
 });
@@ -14290,6 +14342,7 @@ async function sendChat() {
   const ta = $("chatText");
   const text = ta.value.trim();
   if (!text && !pendingImages.length) return;
+  bsMaybeAutoArm(true);
   recordSent(text);
   const slash = parseSlash(text);
   if (duckRoute(duckOnState(), null) === "duck") {
@@ -14440,11 +14493,14 @@ async function sendChat() {
     );
   }
   saveHistory();
-  const ansMax = answerMaxTokens(
-    settings.chatLength,
-    settings.shortAnswers,
-    BEHAVIOR.chat.maxTokens,
-    settings.customTokens
+  const ansMax = bsCapTokens(
+    answerMaxTokens(
+      settings.chatLength,
+      settings.shortAnswers,
+      BEHAVIOR.chat.maxTokens,
+      settings.customTokens
+    ),
+    bsActive()
   );
   const fitOpts = {
     ctxTokens: activeModelCtxTokens(),
@@ -23413,6 +23469,78 @@ if (setActivityClearEl) {
     alert("Activity history cleared.");
   };
 }
+var bsAutoArmed = false;
+var bsAutoSuppressed = false;
+function bsActive() {
+  return !!settings.battSaver || bsAutoArmed;
+}
+function bsReadBattery() {
+  try {
+    if (window.GhostNative && window.GhostNative.batteryState) {
+      const raw = window.GhostNative.batteryState();
+      if (raw) {
+        const j = JSON.parse(raw);
+        if (j && typeof j.pct === "number")
+          return {
+            pct: j.pct,
+            charging: !!j.charging
+          };
+      }
+    }
+  } catch (e) {
+  }
+  return null;
+}
+function bsMaybeAutoArm(announce) {
+  if (!settings.battSaverAuto) return;
+  const b = bsReadBattery();
+  if (!b) return;
+  if (bsAutoRecovered(b.pct)) bsAutoSuppressed = false;
+  if (bsActive()) return;
+  if (bsAutoShouldArm(
+    b.pct,
+    b.charging,
+    bsAutoSuppressed
+  )) {
+    bsAutoArmed = true;
+    bsSyncUi();
+    if (announce) addMsg("SYSTEM", bsAutoNote(b.pct));
+  }
+}
+function bsSyncUi() {
+  const chip = $("battSaverChip");
+  if (chip) {
+    chip.classList.toggle("hidden", !bsActive());
+    chip.textContent = bsChipText(
+      bsAutoArmed && !settings.battSaver
+    );
+  }
+  const state = $("battSaverState");
+  if (state)
+    state.textContent = bsAutoArmed && !settings.battSaver ? "On now (automatic - the battery ran low)." : "";
+  const box = $("setBattSaver");
+  if (box) box.checked = !!settings.battSaver;
+}
+$("battSaverLine").textContent = bsProfileLine();
+$("battSaverAutoTxt").textContent = bsAutoLine();
+$("setBattSaver").checked = !!settings.battSaver;
+$("setBattSaver").onchange = (e) => {
+  settings.battSaver = e.target.checked;
+  if (!settings.battSaver) {
+    bsAutoArmed = false;
+    bsAutoSuppressed = true;
+  }
+  saveSettings();
+  bsSyncUi();
+};
+$("setBattSaverAuto").checked = !!settings.battSaverAuto;
+$("setBattSaverAuto").onchange = (e) => {
+  settings.battSaverAuto = e.target.checked;
+  saveSettings();
+  bsMaybeAutoArm(true);
+};
+bsSyncUi();
+bsMaybeAutoArm(false);
 var sentList = [];
 try {
   sentList = JSON.parse(
@@ -24995,13 +25123,17 @@ $("toolZip").onclick = async () => {
   }
 };
 async function collectChat(messages, maxTokens) {
+  bsMaybeAutoArm(true);
   const r = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       messages,
       temperature: 0.3,
-      max_tokens: maxTokens || 1024
+      max_tokens: bsCapTokens(
+        maxTokens || 1024,
+        bsActive()
+      )
     })
   });
   const text = await r.text();
@@ -36184,6 +36316,7 @@ function duckVoiceFinalCb(text) {
 }
 async function duckSend(text, opts) {
   const summarizing = !!(opts && opts.summarize);
+  bsMaybeAutoArm(true);
   if (!modelUp) {
     addMsg("SYSTEM", "Model is down - hit Start model first.");
     duckVoiceState = "idle";
@@ -36200,11 +36333,14 @@ async function duckSend(text, opts) {
   });
   maybeAutoName(text);
   saveHistory();
-  const ansMax = answerMaxTokens(
-    settings.chatLength,
-    settings.shortAnswers,
-    BEHAVIOR.chat.maxTokens,
-    settings.customTokens
+  const ansMax = bsCapTokens(
+    answerMaxTokens(
+      settings.chatLength,
+      settings.shortAnswers,
+      BEHAVIOR.chat.maxTokens,
+      settings.customTokens
+    ),
+    bsActive()
   );
   const fitOpts = {
     ctxTokens: activeModelCtxTokens(),
