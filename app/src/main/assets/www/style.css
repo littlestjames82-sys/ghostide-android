@@ -799,6 +799,23 @@ body.bigscreen .brand { font-size: 17px; }
   box-shadow: 0 6px 18px rgba(0,0,0,.5);
 }
 #kbChip.hidden { display: none; }
+/* v3.72.0: the gesture feedback pill - same fixed-
+   pill family as kbChip, centred above the chat
+   sheet so a fired gesture is seen where the
+   fingers were. Pointer-events none: it is a
+   label, never a target. */
+#gestureChip {
+  position: fixed; left: 50%;
+  transform: translateX(-50%); bottom: 96px;
+  z-index: 70; pointer-events: none;
+  max-width: 92vw; text-align: center;
+  background: var(--float); color: var(--ink-soft);
+  border: 1px solid var(--line);
+  border-radius: 999px; padding: 8px 16px;
+  font-size: 13px;
+  box-shadow: 0 6px 18px rgba(0,0,0,.5);
+}
+#gestureChip.hidden { display: none; }
 @media (max-width: 900px) {
   .dragHandle { display: none; }
 }

@@ -443,6 +443,7 @@ setTimeout(function () {
   <p class="hint">Drag the edges of the Files and Chat panes to resize them. Big-screen mode (Tools) widens the panes for tablets, foldables and DeX.</p>
 </div>
 <button id="kbChip" class="hidden">⌨ Keyboard connected — see shortcuts</button>
+<div id="gestureChip" class="hidden" role="status"></div>
 <div id="tourCard" class="hidden" role="dialog" aria-label="Guided tour">
   <div class="panel-head"><h3 id="tourTitle">🎓 Tour</h3><span id="tourStep" class="tag"></span></div>
   <p id="tourBody"></p>
@@ -1332,6 +1333,15 @@ setTimeout(function () {
     <input type="text" id="setSymbolKeys" spellcheck="false" autocomplete="off"></label>
   <div class="optRow"><button id="setSymbolKeysReset" type="button">Reset symbol row keys to default</button></div>
   <p class="dim">The row scrolls sideways inside itself, so put the keys you use most first. It only appears at phone widths while the editor has focus.</p>
+  <div id="gestureSettings">
+  <h4>GESTURES</h4>
+  <label><input type="checkbox" id="setGestures"> Editor touch gestures on</label>
+  <label>Two-finger tap on the editor
+    <select id="setGestureTwo"></select></label>
+  <label>Three-finger tap on the editor
+    <select id="setGestureThree"></select></label>
+  <p class="dim">Touchscreen only - these gestures never trigger with a mouse, and this section hides on devices without touch. A two- or three-finger tap on the focused editor runs the chosen action. Both fingers must land together and lift again quickly without sliding, so scrolling, pinch zoom and text selection are never mistaken for a tap. The first time a gesture fires, the app explains it on screen.</p>
+  </div>
   <h4>GIT ACCOUNTS</h4>
   <div id="gitAcctAndroid">
     <label>Host

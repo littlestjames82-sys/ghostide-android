@@ -342,6 +342,23 @@ var undo = /* @__PURE__ */ cmd(0, false);
 var redo = /* @__PURE__ */ cmd(1, false);
 var undoSelection = /* @__PURE__ */ cmd(0, true);
 var redoSelection = /* @__PURE__ */ cmd(1, true);
+function depth(side) {
+  return function(state) {
+    let histState = state.field(historyField_, false);
+    if (!histState)
+      return 0;
+    let branch = side == 0 ? histState.done : histState.undone;
+    return branch.length - (branch.length && !branch[0].changes ? 1 : 0);
+  };
+}
+var undoDepth = /* @__PURE__ */ depth(
+  0
+  /* BranchName.Done */
+);
+var redoDepth = /* @__PURE__ */ depth(
+  1
+  /* BranchName.Undone */
+);
 var HistEvent = class _HistEvent {
   constructor(changes, effects, mapped, startSelection, selectionsAfter) {
     this.changes = changes;
@@ -3203,16 +3220,16 @@ var indentation = new ExternalTokenizer((input, stack) => {
   if (context.flags) return;
   let prev = input.peek(-1);
   if (prev == newline || prev == carriageReturn) {
-    let depth = 0, chars = 0;
+    let depth2 = 0, chars = 0;
     for (; ; ) {
-      if (input.next == space) depth++;
-      else if (input.next == tab) depth += 8 - depth % 8;
+      if (input.next == space) depth2++;
+      else if (input.next == tab) depth2 += 8 - depth2 % 8;
       else break;
       input.advance();
       chars++;
     }
-    if (depth != context.indent && input.next != newline && input.next != carriageReturn && input.next != hash) {
-      if (depth < context.indent) input.acceptToken(dedent, -chars);
+    if (depth2 != context.indent && input.next != newline && input.next != carriageReturn && input.next != hash) {
+      if (depth2 < context.indent) input.acceptToken(dedent, -chars);
       else input.acceptToken(indent);
     }
   }
@@ -3231,10 +3248,10 @@ function Context(parent, indent2, flags) {
 }
 var topIndent = new Context(null, 0, 0);
 function countIndent(space2) {
-  let depth = 0;
+  let depth2 = 0;
   for (let i = 0; i < space2.length; i++)
-    depth += space2.charCodeAt(i) == tab ? 8 - depth % 8 : 1;
-  return depth;
+    depth2 += space2.charCodeAt(i) == tab ? 8 - depth2 % 8 : 1;
+  return depth2;
 }
 var stringFlags = new Map([
   [stringStart, 0],
@@ -4706,6 +4723,9 @@ var settings = Object.assign(
     lsp: true,
     battSaver: false,
     battSaverAuto: false,
+    gestures: true,
+    gestureTwo: "undo",
+    gestureThree: "redo",
     activityLog: true
   },
   JSON.parse(localStorage.getItem("ghostide-settings") || "{}")
@@ -4761,6 +4781,144 @@ try {
     bsAutoLine,
     bsChipText,
     bsAutoNote
+  };
+} catch (e) {
+}
+var GS_WINDOW_MS = 250;
+var GS_MOVE_PX = 24;
+var GS_MAX_HOLD_MS = 500;
+var GS_ACTIONS = [
+  "undo",
+  "redo",
+  "save",
+  "tree",
+  "chat",
+  "palette"
+];
+var GS_ACTION_LABELS = {
+  undo: "Undo",
+  redo: "Redo",
+  save: "Save file",
+  tree: "Toggle file tree",
+  chat: "Toggle chat",
+  palette: "Command palette"
+};
+var GS_SEEN_KEY = "ghostide-gestures-seen";
+function gsCleanAction(v, fallback) {
+  return GS_ACTIONS.indexOf(v) >= 0 ? v : fallback;
+}
+function gsConfig(raw) {
+  const r = raw || {};
+  return {
+    enabled: r.gestures !== false,
+    two: gsCleanAction(r.gestureTwo, "undo"),
+    three: gsCleanAction(r.gestureThree, "redo")
+  };
+}
+function gsActionFor(cfg, fingers) {
+  if (!cfg) return null;
+  if (fingers === 2) return cfg.two;
+  if (fingers === 3) return cfg.three;
+  return null;
+}
+function gsActionLabel(action) {
+  return GS_ACTION_LABELS[action] || String(action);
+}
+function gsFirstFireText(cfg, action) {
+  return gsActionLabel(action) + " (gesture) - two-finger tap: " + gsActionLabel(cfg.two) + ", three-finger tap: " + gsActionLabel(cfg.three) + ". Settings -> PHONE -> Gestures can change or turn these off.";
+}
+function gsCreateDetector() {
+  let seq = null;
+  function openSeq(ev, ctx) {
+    const c = ctx || {};
+    seq = {
+      view: c.focused || null,
+      dead: !(c.enabled && c.touchCapable && (c.focused === "main" || c.focused === "split") && !c.selectionActive && !c.overlayOpen),
+      firstAt: ev.t,
+      maxFingers: 0,
+      count: 0,
+      touches: {}
+    };
+    if (ev.target !== seq.view) seq.dead = true;
+  }
+  function handle(ev, ctx) {
+    const out = { fire: null, consume: false };
+    if (!ev || !ev.type) return out;
+    if (ev.type === "start") {
+      if (!seq) openSeq(ev, ctx);
+      else {
+        if (ev.target !== seq.view) seq.dead = true;
+        if (ev.t - seq.firstAt > GS_WINDOW_MS)
+          seq.dead = true;
+      }
+      if (seq.touches[ev.id]) seq.dead = true;
+      seq.touches[ev.id] = { x: ev.x, y: ev.y };
+      seq.count++;
+      if (seq.count > seq.maxFingers)
+        seq.maxFingers = seq.count;
+      if (seq.count > 3) seq.dead = true;
+      return out;
+    }
+    if (!seq) return out;
+    if (ev.type === "move") {
+      const tc = seq.touches[ev.id];
+      if (!tc) {
+        seq.dead = true;
+        return out;
+      }
+      const dx = ev.x - tc.x, dy = ev.y - tc.y;
+      if (dx * dx + dy * dy > GS_MOVE_PX * GS_MOVE_PX)
+        seq.dead = true;
+      return out;
+    }
+    if (ev.type === "cancel") {
+      seq.dead = true;
+      if (seq.touches[ev.id]) {
+        delete seq.touches[ev.id];
+        seq.count--;
+      }
+      if (seq.count <= 0) seq = null;
+      return out;
+    }
+    if (ev.type === "end") {
+      if (!seq.touches[ev.id]) {
+        if (seq.count <= 0) seq = null;
+        return out;
+      }
+      delete seq.touches[ev.id];
+      seq.count--;
+      if (seq.count > 0) return out;
+      const done = seq;
+      seq = null;
+      if (done.dead) return out;
+      if (ev.t - done.firstAt > GS_MAX_HOLD_MS)
+        return out;
+      if (done.maxFingers !== 2 && done.maxFingers !== 3) return out;
+      out.fire = {
+        fingers: done.maxFingers,
+        view: done.view
+      };
+      out.consume = true;
+      return out;
+    }
+    return out;
+  }
+  return { handle };
+}
+try {
+  window.__ghostGestures = {
+    GS_WINDOW_MS,
+    GS_MOVE_PX,
+    GS_MAX_HOLD_MS,
+    GS_ACTIONS,
+    GS_ACTION_LABELS,
+    GS_SEEN_KEY,
+    gsCleanAction,
+    gsConfig,
+    gsActionFor,
+    gsActionLabel,
+    gsFirstFireText,
+    gsCreateDetector
   };
 } catch (e) {
 }
@@ -7150,7 +7308,7 @@ function hsProjectEligible(path) {
 }
 function hsConvert(tree, text) {
   const cur = tree.cursor();
-  function build(parent, depth) {
+  function build(parent, depth2) {
     const node = {
       name: cur.name,
       from: cur.from,
@@ -7159,11 +7317,11 @@ function hsConvert(tree, text) {
       kids: [],
       parent
     };
-    if (depth > 600) return node;
+    if (depth2 > 600) return node;
     if (cur.firstChild()) {
       do {
         if (HS_DROP_NODES[cur.name]) continue;
-        node.kids.push(build(node, depth + 1));
+        node.kids.push(build(node, depth2 + 1));
       } while (cur.nextSibling());
       cur.parent();
     }
@@ -7249,11 +7407,11 @@ function hsFnMetrics(node, lang) {
   const nest = HS_NEST[lang];
   const dec = HS_DECISIONS[lang];
   let maxDepth = 0, decisions = 0;
-  function walk(n, depth) {
+  function walk(n, depth2) {
     for (const k of n.kids) {
       if (hsIsFnNode(k, lang)) continue;
-      let d = depth;
-      if (nest[k.name]) d = depth + 1;
+      let d = depth2;
+      if (nest[k.name]) d = depth2 + 1;
       if (dec[k.name]) decisions++;
       if (d > maxDepth) maxDepth = d;
       walk(k, d);
@@ -8058,7 +8216,7 @@ function formatHtmlScan(text) {
 function formatReindent(text, scan, indent2) {
   const unit = formatIndentStr(indent2);
   const rawLines = text.split("\n");
-  let depth = 0;
+  let depth2 = 0;
   const out = rawLines.map((raw, idx) => {
     const info = scan.lines[idx];
     const cr = raw.endsWith("\r") ? "\r" : "";
@@ -8069,11 +8227,11 @@ function formatReindent(text, scan, indent2) {
       const content = body.replace(/\s+$/, "").replace(/^\s+/, "");
       if (!content) result = cr;
       else {
-        const d = Math.max(0, depth - info.lead);
+        const d = Math.max(0, depth2 - info.lead);
         result = unit.repeat(d) + content + cr;
       }
     }
-    if (info) depth += info.opens - info.closes;
+    if (info) depth2 += info.opens - info.closes;
     return result;
   });
   return out.join("\n");
@@ -8676,8 +8834,8 @@ function renderFileTree(lists) {
       const row = document.createElement("div");
       row.className = "fileRow";
       const el = document.createElement("div");
-      const depth = pathParts(f.path).rel.split("/").length - 1;
-      el.style.paddingLeft = 6 + depth * 14 + "px";
+      const depth2 = pathParts(f.path).rel.split("/").length - 1;
+      el.style.paddingLeft = 6 + depth2 * 14 + "px";
       el.className = f.type;
       const baseName = f.path.split("/").pop();
       if (f.type === "dir") {
@@ -18337,7 +18495,7 @@ function astMetaOf(node, lang) {
 }
 function astConvert(tree, text) {
   const cur = tree.cursor();
-  function build(depth) {
+  function build(depth2) {
     const node = {
       name: cur.name,
       from: cur.from,
@@ -18345,11 +18503,11 @@ function astConvert(tree, text) {
       text: text.slice(cur.from, cur.to),
       kids: []
     };
-    if (depth > 600) return node;
+    if (depth2 > 600) return node;
     if (cur.firstChild()) {
       do {
         if (AST_DROP_TOKENS[cur.name] || AST_DROP_NODES[cur.name]) continue;
-        node.kids.push(build(depth + 1));
+        node.kids.push(build(depth2 + 1));
       } while (cur.nextSibling());
       cur.parent();
     }
@@ -24405,6 +24563,180 @@ $("setBattSaverAuto").onchange = (e) => {
 };
 bsSyncUi();
 bsMaybeAutoArm(false);
+var gsDetector = gsCreateDetector();
+var gsChipTimer = null;
+function gsTouchCapable() {
+  try {
+    if (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0) return true;
+    if (typeof window !== "undefined" && "ontouchstart" in window) return true;
+    return !!(window.matchMedia && window.matchMedia(
+      "(pointer: coarse)"
+    ).matches);
+  } catch (e) {
+    return false;
+  }
+}
+function gsFocusedViewName() {
+  if (view && view.hasFocus) return "main";
+  if (splitView && splitView.hasFocus) return "split";
+  return null;
+}
+function gsViewByName(name) {
+  return name === "split" ? splitView : view;
+}
+function gsSampleCtx() {
+  const focused = gsFocusedViewName();
+  const v = focused ? gsViewByName(focused) : null;
+  let selectionActive = false;
+  if (v && v.state && v.state.selection) {
+    for (const r of v.state.selection.ranges)
+      if (!r.empty) {
+        selectionActive = true;
+        break;
+      }
+  }
+  let overlayOpen = false;
+  for (const id of OVERLAY_PANEL_IDS) {
+    const el = document.getElementById(id);
+    if (el && !el.classList.contains("hidden")) {
+      overlayOpen = true;
+      break;
+    }
+  }
+  return {
+    enabled: gsConfig(settings).enabled,
+    touchCapable: gsTouchCapable(),
+    focused,
+    selectionActive,
+    overlayOpen
+  };
+}
+function gsTargetName(t) {
+  if (!t || !t.closest) return "other";
+  const ed = t.closest(".cm-editor");
+  if (!ed) return "other";
+  if (view && ed === view.dom) return "main";
+  if (splitView && ed === splitView.dom) return "split";
+  return "other";
+}
+function gsShowChip(text) {
+  const chip = $("gestureChip");
+  if (!chip) return;
+  chip.textContent = text;
+  chip.classList.remove("hidden");
+  if (gsChipTimer) clearTimeout(gsChipTimer);
+  gsChipTimer = setTimeout(() => {
+    chip.classList.add("hidden");
+  }, 2600);
+}
+function gsRunAction(action, viewName) {
+  const v = gsViewByName(viewName);
+  let label = gsActionLabel(action);
+  if (action === "undo") {
+    if (v && undoDepth(v.state) > 0) undo(v);
+    else label = "Nothing to undo";
+  } else if (action === "redo") {
+    if (v && redoDepth(v.state) > 0) redo(v);
+    else label = "Nothing to redo";
+  } else if (action === "save") {
+    saveFile();
+  } else if (action === "tree") {
+    KBD_ACTIONS.filesToggle();
+  } else if (action === "chat") {
+    KBD_ACTIONS.chatToggle();
+  } else if (action === "palette") {
+    openQuick("command");
+  }
+  let first = false;
+  try {
+    if (!localStorage.getItem(GS_SEEN_KEY)) {
+      localStorage.setItem(GS_SEEN_KEY, "1");
+      first = true;
+    }
+  } catch (e) {
+  }
+  gsShowChip(first ? gsFirstFireText(gsConfig(settings), action) : label);
+}
+function gsFeed(type, e) {
+  const list = e.changedTouches || [];
+  for (let i = 0; i < list.length; i++) {
+    const tc = list[i];
+    const out = gsDetector.handle({
+      type,
+      id: tc.identifier,
+      x: tc.clientX,
+      y: tc.clientY,
+      t: e.timeStamp,
+      target: gsTargetName(tc.target)
+    }, type === "start" ? gsSampleCtx() : null);
+    if (out.consume) e.preventDefault();
+    if (out.fire) {
+      const action = gsActionFor(
+        gsConfig(settings),
+        out.fire.fingers
+      );
+      if (action) gsRunAction(action, out.fire.view);
+    }
+  }
+}
+document.addEventListener(
+  "touchstart",
+  (e) => gsFeed("start", e),
+  { passive: false }
+);
+document.addEventListener(
+  "touchmove",
+  (e) => gsFeed("move", e),
+  { passive: true }
+);
+document.addEventListener(
+  "touchend",
+  (e) => gsFeed("end", e),
+  { passive: false }
+);
+document.addEventListener(
+  "touchcancel",
+  (e) => gsFeed("cancel", e),
+  { passive: false }
+);
+(function gsWireSettings() {
+  const sec = $("gestureSettings");
+  if (sec && !gsTouchCapable())
+    sec.classList.add("hidden");
+  const cfg = gsConfig(settings);
+  const on = $("setGestures");
+  if (on) {
+    on.checked = cfg.enabled;
+    on.onchange = (e) => {
+      settings.gestures = e.target.checked;
+      saveSettings();
+    };
+  }
+  const fill = (sel, val) => {
+    if (!sel) return;
+    while (sel.firstChild)
+      sel.removeChild(sel.firstChild);
+    for (const a of GS_ACTIONS) {
+      const o = document.createElement("option");
+      o.value = a;
+      o.textContent = gsActionLabel(a);
+      sel.appendChild(o);
+    }
+    sel.value = val;
+  };
+  fill($("setGestureTwo"), cfg.two);
+  fill($("setGestureThree"), cfg.three);
+  const two = $("setGestureTwo");
+  if (two) two.onchange = (e) => {
+    settings.gestureTwo = e.target.value;
+    saveSettings();
+  };
+  const three = $("setGestureThree");
+  if (three) three.onchange = (e) => {
+    settings.gestureThree = e.target.value;
+    saveSettings();
+  };
+})();
 var sentList = [];
 try {
   sentList = JSON.parse(

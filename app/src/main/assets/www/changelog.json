@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.72.0",
+   "date": "Dec 9, 2026",
+   "goal": "Phone gestures",
+   "summary": "Wave 5. Audit (the evidence the design hangs on): the web layer had NO touch listeners at all before this build - grep finds zero touchstart/touchmove/touchend handlers in web/src/main.js; the only pointerdown listeners "
+  },
+  {
    "version": "3.71.0",
    "date": "Dec 9, 2026",
    "goal": "Workspace health glance",
