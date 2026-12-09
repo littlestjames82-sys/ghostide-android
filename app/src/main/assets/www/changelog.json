@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.69.0",
+   "date": "Dec 9, 2026",
+   "goal": "Export chat/agent session as HTML",
+   "summary": "Wave 5. Audit (the evidence the design hangs on): a chat session's saved record is its history entries ({role: user|assistant|divider, content, duck?, images?}) in the web layer's local store, keyed per project scope; en"
+  },
+  {
    "version": "3.68.0",
    "date": "Dec 9, 2026",
    "goal": "Battery-saver generation profile",

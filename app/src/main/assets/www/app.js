@@ -11088,6 +11088,215 @@ try {
   };
 } catch (e) {
 }
+var SX_ARG_CAP = 200;
+var SX_SUMMARY_CAP = 500;
+function sxEscape(s) {
+  return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function sxSecretKind(rule) {
+  const m = rule && rule.msg || "";
+  if (/AWS/.test(m)) return "AWS access key ID";
+  if (/GitHub/.test(m)) return "GitHub token";
+  if (/sk-/.test(m))
+    return "API secret key (sk- style)";
+  if (/private key/i.test(m)) return "Private key";
+  return "Hardcoded credential";
+}
+function sxSecretRules() {
+  const rules = (typeof REVIEW_RULES !== "undefined" ? REVIEW_RULES : []).filter((r) => r.kind === "secret");
+  return rules.map((r) => {
+    let flags = r.re.flags || "";
+    if (!flags.includes("g")) flags += "g";
+    return {
+      re: new RegExp(r.re.source, flags),
+      skip: r.skip || null,
+      kind: sxSecretKind(r)
+    };
+  });
+}
+function sxRedact(text, rules) {
+  rules = rules || sxSecretRules();
+  const lines = String(text == null ? "" : text).split("\n");
+  const out = [];
+  let inKey = false;
+  for (const line of lines) {
+    if (inKey) {
+      out.push("[masked: Private key]");
+      if (/END [A-Z ]*PRIVATE KEY/.test(line))
+        inKey = false;
+      continue;
+    }
+    const isBegin = /BEGIN [A-Z ]*PRIVATE KEY/.test(line) && !/END [A-Z ]*PRIVATE KEY/.test(line);
+    let masked = line;
+    for (const rule of rules) {
+      if (rule.skip && rule.skip.test(line)) continue;
+      masked = masked.replace(
+        rule.re,
+        "[masked: " + rule.kind + "]"
+      );
+    }
+    out.push(masked);
+    if (isBegin) inKey = true;
+  }
+  return out.join("\n");
+}
+function sxSummarize(text, cap) {
+  const clean = sxRedact(text);
+  if (clean.length <= cap)
+    return { text: clean, truncated: false };
+  return {
+    text: clean.slice(0, cap) + "\u2026",
+    truncated: true
+  };
+}
+function sxRenderBody(text) {
+  const clean = sxRedact(text);
+  const parts = clean.split("```");
+  let out = "";
+  parts.forEach((part, i) => {
+    if (i % 2 === 1) {
+      const nl = part.indexOf("\n");
+      const lang = (nl >= 0 ? part.slice(0, nl) : "").trim();
+      const code = (nl >= 0 ? part.slice(nl + 1) : "").replace(/\n$/, "");
+      out += '<div class="codeblock">' + (lang ? '<div class="codelang">' + sxEscape(lang) + "</div>" : "") + "<pre><code>" + sxEscape(code) + "</code></pre></div>";
+    } else if (part.trim()) {
+      out += "<p>" + sxEscape(part).replace(/\n/g, "<br>") + "</p>";
+    }
+  });
+  return out || "<p></p>";
+}
+var SX_IMG_RE = /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/i;
+function sxImagesHtml(entry) {
+  const imgs = entry && entry.images || [];
+  if (!imgs.length) return "";
+  let out = '<div class="atts">';
+  for (const im of imgs) {
+    const d = im && typeof im.data === "string" ? im.data : "";
+    if (SX_IMG_RE.test(d))
+      out += '<img class="att" alt="Attached image" src="' + d + '">';
+    else
+      out += '<div class="att-missing">[image attachment - not embedded]</div>';
+  }
+  return out + "</div>";
+}
+function sxEntryHtml(m) {
+  if (!m) return "";
+  if (m.role === "divider")
+    return '<div class="divider">' + sxEscape(sxRedact(m.content || "")) + "</div>";
+  if (m.role !== "user" && m.role !== "assistant")
+    return "";
+  const isUser = m.role === "user";
+  let label = isUser ? "You" : "Ghost";
+  if (m.duck === "note") label += " \xB7 \u{1F986} summary";
+  else if (m.duck) label += " \u{1F986}";
+  return '<section class="msg ' + (isUser ? "user" : "assistant") + '"><h3>' + sxEscape(label) + "</h3>" + sxRenderBody(m.content || "") + sxImagesHtml(m) + "</section>";
+}
+function sxRunHtml(run) {
+  run = run || {};
+  const task = sxSummarize(
+    run.task || "(untitled run)",
+    SX_SUMMARY_CAP
+  );
+  const meta = [];
+  if (run.mode)
+    meta.push(run.mode === "plan" ? "plan" : "act");
+  if (run.outcome)
+    meta.push("outcome: " + run.outcome);
+  if (run.startedAt) meta.push(run.startedAt);
+  if (run.endedAt) meta.push("to " + run.endedAt);
+  let out = '<section class="run"><h3>\u{1F916} Agent run: ' + sxEscape(task.text) + "</h3>";
+  if (meta.length)
+    out += '<p class="meta">' + sxEscape(meta.join(" \xB7 ")) + "</p>";
+  if (run.summary) {
+    const s = sxSummarize(
+      run.summary,
+      SX_SUMMARY_CAP
+    );
+    out += "<p>" + sxEscape(s.text).replace(/\n/g, "<br>") + "</p>";
+  }
+  const steps = Array.isArray(run.steps) ? run.steps : [];
+  if (steps.length) {
+    out += '<ol class="steps">';
+    for (const st of steps) {
+      const t = sxSummarize(
+        st && st.target || "",
+        SX_ARG_CAP
+      );
+      out += '<li><span class="steptype">' + sxEscape(String(st && st.type || "step")) + "</span> <code>" + sxEscape(t.text) + "</code></li>";
+    }
+    out += "</ol>";
+  }
+  const apprs = Array.isArray(run.approvals) ? run.approvals : [];
+  if (apprs.length) {
+    out += '<ul class="approvals">';
+    for (const a of apprs) {
+      const t = sxSummarize(
+        a && a.target || "",
+        SX_ARG_CAP
+      );
+      out += "<li>" + sxEscape(String(a && a.kind || "approval")) + " <code>" + sxEscape(t.text) + "</code> - " + sxEscape(String(a && a.verdict || "")) + "</li>";
+    }
+    out += "</ul>";
+  }
+  const files = Array.isArray(run.filesChanged) ? run.filesChanged : [];
+  if (files.length) {
+    out += '<ul class="fileschanged">';
+    for (const f of files) {
+      const p = sxSummarize(
+        f && f.path || "",
+        SX_ARG_CAP
+      );
+      out += "<li><code>" + sxEscape(p.text) + "</code> (" + sxEscape(String(f && f.kind || "changed")) + ")</li>";
+    }
+    out += "</ul>";
+  }
+  return out + "</section>";
+}
+var SX_CSS = 'body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#ffffff;color:#1c1e24;max-width:780px;margin:24px auto;padding:0 16px;line-height:1.5}h1{font-size:1.4em;margin:0 0 4px}.meta{color:#5a5f6e;font-size:.9em}.note{color:#5a5f6e;font-size:.9em;border:1px solid #d8dae2;border-radius:8px;padding:8px 12px;background:#f6f6f9}.msg{margin:18px 0}.msg h3{margin:0 0 4px;font-size:1em}.msg.user h3{color:#2050a0}.msg.assistant h3{color:#5a3d99}.msg p{margin:4px 0;white-space:pre-wrap}.divider{text-align:center;color:#5a5f6e;border-top:1px solid #d8dae2;border-bottom:1px solid #d8dae2;padding:6px 8px;margin:20px 0;font-size:.9em}.codeblock{margin:8px 0}.codelang{font-size:.8em;color:#5a5f6e;text-transform:uppercase;letter-spacing:.04em}pre{background:#f0f0f4;border:1px solid #d8dae2;border-radius:8px;padding:10px 12px;overflow-x:auto;margin:4px 0}code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em}.atts{margin:8px 0}img.att{max-width:100%;border-radius:8px;border:1px solid #d8dae2}.att-missing{color:#5a5f6e;font-style:italic}.run{border:1px solid #d8dae2;border-radius:8px;padding:10px 14px;margin:18px 0}.run h3{margin:0 0 4px;font-size:1.05em}.steptype{font-weight:600}@media print{body{margin:0;max-width:none}.run,.codeblock{break-inside:avoid}}';
+function sxSessionToHtml(session) {
+  session = session || {};
+  const title = session.title || "Chat session";
+  const entries = Array.isArray(session.entries) ? session.entries : [];
+  const runs = Array.isArray(session.runs) ? session.runs : [];
+  const stamps = [];
+  for (const r of runs) {
+    if (r && r.startedAt) stamps.push(r.startedAt);
+    if (r && r.endedAt) stamps.push(r.endedAt);
+  }
+  stamps.sort();
+  let head = "<h1>" + sxEscape(title) + '</h1><p class="meta">Exported from GhostIDE' + (session.appVersion ? " " + sxEscape(session.appVersion) : "") + (session.exportedAt ? " on " + sxEscape(session.exportedAt) : "") + "</p>";
+  if (stamps.length)
+    head += '<p class="meta">Agent runs span ' + sxEscape(stamps[0]) + " to " + sxEscape(stamps[stamps.length - 1]) + "</p>";
+  head += '<p class="note">This is a static snapshot of the session as recorded - not a live session. Tool arguments and step targets are truncated at ' + SX_ARG_CAP + " characters, summaries at " + SX_SUMMARY_CAP + ", and credential-shaped strings are masked wherever they appear. System prompts are not included.</p>";
+  let body = "";
+  for (const m of entries) body += sxEntryHtml(m);
+  if (runs.length) {
+    body += "<h2>Agent runs</h2>";
+    for (const r of runs) body += sxRunHtml(r);
+  }
+  return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + sxEscape(title) + "</title><style>" + SX_CSS + "</style></head><body>" + head + body + "</body></html>\n";
+}
+function sxFilename(title, dateStr) {
+  let base = String(title || "").replace(/[\\/:*?"<>| -]/g, "-").replace(/\s+/g, " ").trim().slice(0, 60).trim();
+  if (!base) base = "chat-session";
+  return base + " - " + dateStr + ".html";
+}
+try {
+  window.__ghostSessionExport = {
+    SX_ARG_CAP,
+    SX_SUMMARY_CAP,
+    sxEscape,
+    sxRedact,
+    sxSummarize,
+    sxRenderBody,
+    sxImagesHtml,
+    sxEntryHtml,
+    sxRunHtml,
+    sxSessionToHtml,
+    sxFilename
+  };
+} catch (e) {
+}
 var SLASH_COMMANDS = [
   {
     cmd: "explain",
@@ -21824,6 +22033,7 @@ var I18N = {
   toolHistory: { en: "Local history", es: "Historial local" },
   toolTreeCkpts: { en: "\u{1F333} Tree checkpoints", es: "\u{1F333} Puntos de control del \xE1rbol" },
   toolTimeline: { en: "\u{1F570} Activity timeline", es: "\u{1F570} L\xEDnea de tiempo de actividad" },
+  toolSessionExport: { en: "\u{1F310} Export session as HTML", es: "\u{1F310} Exportar sesi\xF3n como HTML" },
   toolRepoMap: { en: "Repo map", es: "Mapa del repositorio" },
   toolTests: { en: "Test runner", es: "Ejecutar pruebas" },
   toolDebug: { en: "Debug this file", es: "Depurar este archivo" },
@@ -22958,10 +23168,172 @@ function updateChatStats() {
   const el = $("chatStats");
   if (el) el.textContent = chatStatsText(history2);
 }
+var sxVersionCache = "";
+async function sxAppVersion() {
+  if (sxVersionCache) return sxVersionCache;
+  try {
+    const r = await fetch("changelog.json");
+    const d = await r.json();
+    if (d.entries && d.entries.length)
+      sxVersionCache = d.entries[0].version;
+  } catch (e) {
+  }
+  return sxVersionCache;
+}
+function sxStoredEntries(sid) {
+  try {
+    const items = JSON.parse(localStorage.getItem(
+      sessionHistoryKey(historyScope, sid)
+    ) || "[]");
+    return Array.isArray(items) ? items : [];
+  } catch (e) {
+    return [];
+  }
+}
+function sxBuildHtml(title, entries, runs) {
+  return sxSessionToHtml({
+    title: title || "Chat session",
+    appVersion: sxVersionCache,
+    exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    entries: entries || [],
+    runs: runs || []
+  });
+}
+function sxToday() {
+  return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+}
+function sxDownload(name, htmlText) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(
+    [htmlText],
+    { type: "text/html" }
+  ));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4e3);
+}
+async function sxSaveToProject(name, htmlText, btn) {
+  const d = await postJson(
+    "/api/file",
+    { path: name, content: htmlText }
+  );
+  if (d.error) {
+    alert(d.error);
+    return;
+  }
+  await loadFiles();
+  if (btn) {
+    btn.textContent = "\u2713 Saved";
+    setTimeout(() => {
+      btn.textContent = "Save to project";
+    }, 1500);
+  }
+}
+async function openSessionExport() {
+  await sxAppVersion();
+  saveHistory();
+  $("todoTitle").textContent = "\u{1F310} Export session as HTML";
+  const box = $("todoResults");
+  while (box.firstChild) box.removeChild(box.firstChild);
+  const intro = document.createElement("div");
+  intro.className = "dim";
+  intro.textContent = "One self-contained page per session: no script, no external resources, readable anywhere. Credential-shaped strings are masked in the export, and system prompts are not included.";
+  box.appendChild(intro);
+  for (const s of chatSessions) {
+    const entries = s.id === activeSession ? history2.slice() : sxStoredEntries(s.id);
+    const row = document.createElement("div");
+    row.className = "row";
+    const label = document.createElement("span");
+    label.textContent = s.name + " \xB7 " + entries.length + " entries" + (s.id === activeSession ? " \xB7 current" : "");
+    row.appendChild(label);
+    const dl = document.createElement("button");
+    dl.type = "button";
+    dl.textContent = "Download";
+    dl.onclick = () => sxDownload(
+      sxFilename(s.name, sxToday()),
+      sxBuildHtml(s.name, entries, [])
+    );
+    row.appendChild(dl);
+    const sv = document.createElement("button");
+    sv.type = "button";
+    sv.textContent = "Save to project";
+    sv.onclick = () => sxSaveToProject(
+      sxFilename(s.name, sxToday()),
+      sxBuildHtml(s.name, entries, []),
+      sv
+    );
+    row.appendChild(sv);
+    box.appendChild(row);
+  }
+  let runs = [];
+  try {
+    const r = await fetch("/api/agent-runs");
+    const d = await r.json();
+    if (d && Array.isArray(d.runs)) runs = d.runs;
+  } catch (e) {
+  }
+  if (runs.length) {
+    const head = document.createElement("h4");
+    head.textContent = "Agent runs in this project";
+    box.appendChild(head);
+    const note = document.createElement("div");
+    note.className = "dim";
+    note.textContent = "Run records are kept per project, not per chat, so each run exports as its own page.";
+    box.appendChild(note);
+    for (const run of runs) {
+      const row = document.createElement("div");
+      row.className = "row";
+      const label = document.createElement("span");
+      label.textContent = (run.task || "(untitled run)") + " \xB7 " + (run.outcome || "") + (run.startedAt ? " \xB7 " + run.startedAt : "");
+      row.appendChild(label);
+      const dl = document.createElement("button");
+      dl.type = "button";
+      dl.textContent = "Download";
+      dl.onclick = () => sxDownload(
+        sxFilename("Agent run - " + (run.task || "run"), sxToday()),
+        sxBuildHtml("Agent run - " + (run.task || "run"), [], [run])
+      );
+      row.appendChild(dl);
+      const sv = document.createElement("button");
+      sv.type = "button";
+      sv.textContent = "Save to project";
+      sv.onclick = () => sxSaveToProject(
+        sxFilename("Agent run - " + (run.task || "run"), sxToday()),
+        sxBuildHtml("Agent run - " + (run.task || "run"), [], [run]),
+        sv
+      );
+      row.appendChild(sv);
+      box.appendChild(row);
+    }
+  }
+  $("todoPanel").classList.remove("hidden");
+}
 async function exportChatAs(format) {
   hideTools();
   if (!history2.length) {
     alert("No chat to export yet.");
+    return;
+  }
+  if (format === "html") {
+    await sxAppVersion();
+    const cur = chatSessions.find(
+      (s) => s.id === activeSession
+    );
+    const title = cur ? cur.name : "Chat";
+    const name2 = sxFilename(title, sxToday());
+    const d2 = await postJson(
+      "/api/file",
+      {
+        path: name2,
+        content: sxBuildHtml(title, history2, [])
+      }
+    );
+    if (d2.error) {
+      alert(d2.error);
+      return;
+    }
+    await loadFiles();
+    alert("Chat saved to " + name2 + " in the workspace.");
     return;
   }
   const stamp = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19).replace(/[:T]/g, "-");
@@ -25734,6 +26106,7 @@ var COMMANDS = [
   { title: "Streaks & digest", run: () => $("toolStreaks").click() },
   { title: "Tree checkpoints", run: () => $("toolTreeCkpts").click() },
   { title: "Activity timeline", run: () => $("toolTimeline").click() },
+  { title: "Export session as HTML", run: () => $("toolSessionExport").click() },
   { title: "Switch project", run: () => openQuick("project") },
   { title: "Dev utilities", run: () => $("toolUtils").click() },
   { title: "Review changes (pre-commit)", run: () => $("gitReview").click() },
@@ -26260,6 +26633,10 @@ $("toolTreeCkpts").onclick = () => {
 $("toolTimeline").onclick = () => {
   hideTools();
   openTimeline();
+};
+$("toolSessionExport").onclick = () => {
+  hideTools();
+  openSessionExport();
 };
 async function loadHistorySnapshotIntoEditor(path, ts) {
   if (path !== currentFile) await openFile(path);
