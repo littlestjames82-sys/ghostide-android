@@ -606,38 +606,63 @@ public final class IdeServer {
 
     File workspaceDir() { return workspace; }
 
-    private ServerSocket bindSocket() throws IOException {
+    private ServerSocket bindSocket(boolean lan)
+            throws IOException {
         return new ServerSocket(PORT, 16, InetAddress
-            .getByName(lanBound ? "0.0.0.0" : "127.0.0.1"));
+            .getByName(lan ? "0.0.0.0" : "127.0.0.1"));
     }
 
+    // Last rebind failure, surfaced in preview status
+    // instead of failing silently; null when the last
+    // bind (or rollback) succeeded.
+    private volatile String lastBindError = null;
+
     /* v3.59: swap the listening address under the
-       running accept loop. Closing the old socket makes
+       running accept loop. The old socket must close
+       BEFORE the fresh bind: binding the target address
+       while the old socket is open collides with it
+       (loopback vs wildcard included), so bind-then-swap
+       can never succeed. Closing the old socket makes
        its accept() throw; the loop catches that, pauses,
-       and re-reads the socket field - so a rebind is a
-       field swap plus a close. Only the web preview's
-       LAN sharing ever asks for the LAN bind, and
-       stopping the preview (or its sharing) rebinds
-       back to loopback. */
+       and re-reads the socket field. Only the web
+       preview's LAN sharing ever asks for the LAN bind,
+       and stopping the preview (or its sharing) rebinds
+       back to loopback. On bind failure we roll back to
+       the previous address and record lastBindError so
+       preview status reports the bind that is real. */
     synchronized void setLanBound(boolean lan) {
         if (!running || lan == lanBound) {
             lanBound = lan;
             return;
         }
-        ServerSocket fresh;
-        try {
-            fresh = bindSocket();
-        } catch (IOException e) {
-            // The old socket keeps serving; the preview
-            // status reports the bind that is real.
-            return;
-        }
-        lanBound = lan;
         ServerSocket old = socket;
-        socket = fresh;
         if (old != null) {
             try { old.close(); }
             catch (IOException ignored) { }
+        }
+        // Accept loop tolerates the gap: socket still
+        // points at the closed old socket, accept()
+        // throws, loop sleeps and re-reads the field.
+        try {
+            socket = bindSocket(lan);
+            lanBound = lan;
+            lastBindError = null;
+        } catch (IOException e) {
+            lastBindError = "bind "
+                + (lan ? "LAN" : "loopback")
+                + " failed: " + e.getMessage();
+            // Roll back to the previous bind so the
+            // server keeps serving on the address that
+            // was real; lanBound stays unchanged.
+            try {
+                socket = bindSocket(lanBound);
+            } catch (IOException rollback) {
+                lastBindError += "; rollback failed: "
+                    + rollback.getMessage();
+                // socket stays the closed old socket;
+                // the loop keeps retrying on sleep and
+                // status reports the error.
+            }
         }
     }
 
@@ -646,7 +671,7 @@ public final class IdeServer {
         // v2.33: an interrupted restore is rolled
         // back before the server serves anything.
         backupService.reconcile();
-        socket = bindSocket();
+        socket = bindSocket(lanBound);
         running = true;
         Thread t = new Thread(new Runnable() {
             @Override public void run() { loop(); }
@@ -772,6 +797,9 @@ public final class IdeServer {
              .append(pvActive ? pvStartedAt / 1000 : 0)
              .append(",\"port\":").append(PORT)
              .append(",\"lanMode\":").append(lanBound)
+             .append(",\"bindError\":")
+             .append(lastBindError == null ? "null"
+                     : Json.quote(lastBindError))
              .append(",\"tls\":false")
              .append(",\"ips\":[");
             boolean first = true;
