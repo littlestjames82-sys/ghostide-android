@@ -602,6 +602,38 @@ public final class IdeServer {
         } catch (Exception e) {
             this.gitTokens = null;
         }
+        // DevDen Companion Phase 1: the hub's record
+        // (settings + paired-device token hashes) rides
+        // a Keystore-encrypted store file. If the store
+        // cannot open, the hub runs in-memory only and
+        // its status says persistence is unavailable -
+        // pairing then lasts for this server run only.
+        CompanionHub.Store companionStore = null;
+        try {
+            final GitTokenStore cs =
+                GitTokenKeystore.forCompanion(this.ctx);
+            companionStore = new CompanionHub.Store() {
+                @Override public String load() {
+                    return cs.tokenFor("companion.state");
+                }
+                @Override public void save(String s)
+                        throws Exception {
+                    cs.put("companion.state", s);
+                }
+                @Override public void clear() {
+                    cs.remove("companion.state");
+                }
+            };
+        } catch (Exception e) {
+            companionStore = null;
+        }
+        this.companion = new CompanionHub(companionStore);
+        // A companion the user left enabled rebinds the
+        // LAN socket at start, so a paired DevDen
+        // reconnects after an app restart without the
+        // user re-toggling. Disabled (the default) is
+        // loopback-only, as always.
+        if (this.companion.enabled()) this.lanBound = true;
     }
 
     File workspaceDir() { return workspace; }
@@ -664,6 +696,22 @@ public final class IdeServer {
                 // status reports the error.
             }
         }
+    }
+
+    /* The LAN bind has two explicit owners now: web
+       preview sharing and DevDen Companion. The socket
+       binds wide while EITHER is on and returns to
+       loopback only when both are off, so stopping a
+       preview never cuts a paired TV and disabling
+       companion never cuts a shared preview. */
+    private void updateLanBound() {
+        boolean previewShare;
+        synchronized (pvLock) {
+            previewShare = pvActive && pvShare;
+        }
+        boolean companionOn = companion != null
+            && companion.enabled();
+        setLanBound(previewShare || companionOn);
     }
 
     synchronized void start() throws IOException {
@@ -771,7 +819,9 @@ public final class IdeServer {
             pvLastCssOnly = false;
             pvStartedAt = 0;
         }
-        setLanBound(false);
+        // Back to loopback unless companion holds the
+        // LAN bind (shared ownership, updateLanBound).
+        updateLanBound();
     }
 
     private String pvStatusJson() {
@@ -1138,6 +1188,359 @@ public final class IdeServer {
         }
     }
 
+    // ---------------- DevDen Companion Phase 1 ----------------
+    // Read-only session sharing with a paired DevDen
+    // backend over the LAN (CompanionHub owns state).
+    // Phone-side contract (DevDen companion_lan.py):
+    //   POST /api/companion/pair {code, deviceName}
+    //     -> {token, deviceId, protocolVersion: 1}
+    //     401 bad/expired code, 403 companion disabled,
+    //     429 rate-limited
+    //   GET  /api/companion/session
+    //   GET  /api/companion/events?since=<seq>&wait=<s>
+    //   GET  /api/companion/sessions/<id>/diff?file=&offset=&limit=
+    //   GET  /api/companion/sessions/<id>/log?offset=&limit=
+    //     header X-Companion-Token; 401 unpaired/revoked,
+    //     403 disabled or sharing toggle off, 404 unknown
+    //     session/file
+    // Phone-local only (loopback, for the pair panel /
+    // settings UI and the WebView emitter):
+    //   GET  /api/companion/status
+    //   POST /api/companion/control {enabled, shareDiffs,
+    //     shareLogs, regenerateCode, revokeDeviceId,
+    //     revokeAll}
+    //   POST /api/companion/ingest {type, payload, ...}
+    // There is deliberately NO approval endpoint in
+    // Phase 1: approvals stay on the phone, and a POST
+    // to /api/companion/approvals/* is refused 403
+    // phase1_read_only rather than silently 404ing.
+
+    private String companionStatusJson() {
+        long now = System.currentTimeMillis();
+        String code = companion.currentCode(now);
+        StringBuilder b = new StringBuilder();
+        b.append("{\"protocolVersion\":")
+         .append(CompanionHub.PROTOCOL_VERSION)
+         .append(",\"readOnly\":true,\"phase\":1")
+         .append(",\"enabled\":").append(companion.enabled())
+         .append(",\"shareDiffs\":")
+         .append(companion.shareDiffs())
+         .append(",\"shareLogs\":")
+         .append(companion.shareLogs())
+         .append(",\"pairingCode\":")
+         .append(code == null ? "null" : Json.quote(code))
+         .append(",\"codeExpiresAt\":")
+         .append(code == null ? "null" : Json.quote(
+             CompanionHub.iso(companion.codeExpiresAt())))
+         .append(",\"port\":").append(PORT)
+         .append(",\"lanBound\":").append(lanBound)
+         .append(",\"bindError\":")
+         .append(lastBindError == null ? "null"
+             : Json.quote(lastBindError))
+         .append(",\"persistent\":")
+         .append(companion.persistent())
+         .append(",\"sessionId\":")
+         .append(Json.quote(companion.sessionId()))
+         .append(",\"devices\":")
+         .append(companion.devicesJson())
+         .append(",\"ips\":[");
+        boolean first = true;
+        for (String ip : lanIps()) {
+            if (!first) b.append(',');
+            first = false;
+            b.append(Json.quote(ip));
+        }
+        return b.append("]}").toString();
+    }
+
+    private void companionRefuse(OutputStream out,
+                                 int status, String error,
+                                 String code)
+            throws IOException {
+        sendJson(out, status, "{\"error\":"
+            + Json.quote(error) + ",\"code\":"
+            + Json.quote(code) + "}");
+    }
+
+    /** Returns true when the read may proceed; sends
+     * the 401/403 refusal itself otherwise. */
+    private boolean companionReadGate(OutputStream out,
+                                      String token)
+            throws IOException {
+        int gate = companion.readGate(token,
+            System.currentTimeMillis());
+        if (gate == 0) return true;
+        if (gate == 403)
+            companionRefuse(out, 403,
+                "companion is disabled on the phone",
+                "companion_disabled");
+        else
+            companionRefuse(out, 401,
+                "companion pairing required or revoked",
+                "companion_unpaired");
+        return false;
+    }
+
+    private void handleCompanion(Socket s, OutputStream out,
+            String method, String path, String query,
+            byte[] body, String companionToken)
+            throws IOException {
+        boolean loopback = sshLoopback(s);
+        long now = System.currentTimeMillis();
+        if (path.startsWith("/api/companion/approvals")) {
+            companionRefuse(out, 403, "phase1_read_only",
+                "phase1_read_only");
+            return;
+        }
+        if (path.equals("/api/companion/pair")) {
+            if (!method.equals("POST")) {
+                companionRefuse(out, 400,
+                    "method not allowed", "bad_method");
+                return;
+            }
+            Map<String, Object> d;
+            try {
+                d = Json.obj(Json.parse(new String(body,
+                    StandardCharsets.UTF_8)));
+            } catch (Exception e) {
+                companionRefuse(out, 400, "bad JSON",
+                    "invalid_request");
+                return;
+            }
+            String ip = s.getInetAddress() != null
+                ? s.getInetAddress().getHostAddress()
+                : "?";
+            CompanionHub.PairResult r = companion.pair(
+                Json.str(d, "code", ""),
+                Json.str(d, "deviceName", ""), ip, now);
+            if (r.status != 200) {
+                companionRefuse(out, r.status, r.error,
+                    r.status == 403
+                        ? "companion_disabled"
+                        : r.status == 429
+                            ? "rate_limited"
+                            : "bad_pairing_code");
+                return;
+            }
+            sendJson(out, "{\"token\":"
+                + Json.quote(r.token)
+                + ",\"deviceId\":" + Json.quote(r.deviceId)
+                + ",\"protocolVersion\":"
+                + CompanionHub.PROTOCOL_VERSION + "}");
+            return;
+        }
+        if (path.equals("/api/companion/status")) {
+            if (!loopback) {
+                companionRefuse(out, 403,
+                    "companion is controlled on the host",
+                    "host_only");
+                return;
+            }
+            if (!method.equals("GET")) {
+                companionRefuse(out, 400,
+                    "method not allowed", "bad_method");
+                return;
+            }
+            sendJson(out, companionStatusJson());
+            return;
+        }
+        if (path.equals("/api/companion/control")) {
+            if (!loopback) {
+                companionRefuse(out, 403,
+                    "companion is controlled on the host",
+                    "host_only");
+                return;
+            }
+            if (!method.equals("POST")) {
+                companionRefuse(out, 400,
+                    "method not allowed", "bad_method");
+                return;
+            }
+            Map<String, Object> d;
+            try {
+                d = Json.obj(Json.parse(new String(body,
+                    StandardCharsets.UTF_8)));
+            } catch (Exception e) {
+                companionRefuse(out, 400, "bad JSON",
+                    "invalid_request");
+                return;
+            }
+            Boolean diffs = d.containsKey("shareDiffs")
+                ? Boolean.valueOf(truthy(d.get("shareDiffs")))
+                : null;
+            Boolean logs = d.containsKey("shareLogs")
+                ? Boolean.valueOf(truthy(d.get("shareLogs")))
+                : null;
+            if (diffs != null || logs != null)
+                companion.setSharing(diffs, logs);
+            String revokeId =
+                Json.str(d, "revokeDeviceId", "");
+            if (!revokeId.isEmpty())
+                companion.revoke(revokeId);
+            if (truthy(d.get("revokeAll")))
+                companion.revokeAll();
+            if (d.containsKey("enabled")) {
+                companion.setEnabled(
+                    truthy(d.get("enabled")), now);
+                // Enabling binds the LAN socket wide;
+                // disabling binds it back (unless a
+                // shared preview holds it). The status
+                // answer reports the bind that is real.
+                updateLanBound();
+            }
+            if (truthy(d.get("regenerateCode")))
+                companion.regenerateCode(now);
+            sendJson(out, companionStatusJson());
+            return;
+        }
+        if (path.equals("/api/companion/ingest")) {
+            if (CompanionHub.ingestGate(loopback) != 0) {
+                companionRefuse(out, 403,
+                    "companion ingest is loopback-only",
+                    "host_only");
+                return;
+            }
+            if (!method.equals("POST")) {
+                companionRefuse(out, 400,
+                    "method not allowed", "bad_method");
+                return;
+            }
+            Map<String, Object> d;
+            try {
+                d = Json.obj(Json.parse(new String(body,
+                    StandardCharsets.UTF_8)));
+            } catch (Exception e) {
+                companionRefuse(out, 400, "bad JSON",
+                    "invalid_request");
+                return;
+            }
+            String[] r = companion.ingest(d, now);
+            int status = Integer.parseInt(r[0]);
+            if (status != 200) {
+                companionRefuse(out, status, r[1],
+                    status == 403
+                        ? "companion_disabled"
+                        : "invalid_event");
+                return;
+            }
+            sendJson(out, "{\"ok\":true,\"accepted\":"
+                + r[2] + ",\"nextSeq\":"
+                + companion.nextSeq() + "}");
+            return;
+        }
+        if (path.equals("/api/companion/session")) {
+            if (!method.equals("GET")) {
+                companionRefuse(out, 400,
+                    "method not allowed", "bad_method");
+                return;
+            }
+            if (!companionReadGate(out, companionToken))
+                return;
+            String label = android.os.Build.MODEL;
+            sendJson(out, companion.snapshotJson(label,
+                System.currentTimeMillis()));
+            return;
+        }
+        if (path.equals("/api/companion/events")) {
+            if (!method.equals("GET")) {
+                companionRefuse(out, 400,
+                    "method not allowed", "bad_method");
+                return;
+            }
+            if (!companionReadGate(out, companionToken))
+                return;
+            long since = 0;
+            double waitSec = 0;
+            try {
+                String sinceQ = queryParam(query, "since");
+                if (!sinceQ.isEmpty())
+                    since = Long.parseLong(sinceQ);
+                String waitQ = queryParam(query, "wait");
+                if (!waitQ.isEmpty())
+                    waitSec = Double.parseDouble(waitQ);
+            } catch (NumberFormatException e) {
+                companionRefuse(out, 400,
+                    "bad since/wait", "invalid_request");
+                return;
+            }
+            String json;
+            try {
+                json = companion.eventsJson(since,
+                    (long) (Math.max(0, Math.min(25,
+                        waitSec)) * 1000),
+                    System.currentTimeMillis());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            // Revoked or disabled mid-poll: the gate is
+            // re-checked after the wait, so a cut device
+            // gets the refusal, never the events.
+            if (!companionReadGate(out, companionToken))
+                return;
+            sendJson(out, json);
+            return;
+        }
+        if (path.startsWith("/api/companion/sessions/")) {
+            if (!method.equals("GET")) {
+                companionRefuse(out, 400,
+                    "method not allowed", "bad_method");
+                return;
+            }
+            if (!companionReadGate(out, companionToken))
+                return;
+            String rest = path.substring(
+                "/api/companion/sessions/".length());
+            int slash = rest.indexOf('/');
+            if (slash <= 0) {
+                companionRefuse(out, 404,
+                    "not found in GhostIDE session",
+                    "not_found");
+                return;
+            }
+            String sid;
+            try {
+                sid = java.net.URLDecoder.decode(
+                    rest.substring(0, slash), "UTF-8");
+            } catch (Exception e) {
+                sid = rest.substring(0, slash);
+            }
+            String kind = rest.substring(slash + 1);
+            int offset = 0;
+            int limit = 50;
+            try {
+                String offQ = queryParam(query, "offset");
+                if (!offQ.isEmpty())
+                    offset = Integer.parseInt(offQ);
+                String limQ = queryParam(query, "limit");
+                if (!limQ.isEmpty())
+                    limit = Integer.parseInt(limQ);
+            } catch (NumberFormatException e) {
+                companionRefuse(out, 400,
+                    "bad offset/limit", "invalid_request");
+                return;
+            }
+            String[] page;
+            if (kind.equals("diff")) {
+                page = companion.diffPage(sid,
+                    queryParam(query, "file"),
+                    offset, limit);
+            } else if (kind.equals("log")) {
+                page = companion.logPage(sid, offset, limit);
+            } else {
+                companionRefuse(out, 404,
+                    "not found in GhostIDE session",
+                    "not_found");
+                return;
+            }
+            sendJson(out, Integer.parseInt(page[0]),
+                page[1]);
+            return;
+        }
+        companionRefuse(out, 404, "no such route",
+            "not_found");
+    }
+
     // ---------------- request handling ----------------
 
     private void handle(Socket s) {
@@ -1165,6 +1568,7 @@ public final class IdeServer {
             String target = first[1];
             int contentLength = 0;
             String pairTokenHdr = "";
+            String companionTokenHdr = "";
             String cookieHdr = "";
             String hdrError = null;
             int hdrStatus = 400;
@@ -1211,6 +1615,14 @@ public final class IdeServer {
                         "X-Pair-Token")) {
                     pairTokenHdr = hv;
                 }
+                if (hn.equalsIgnoreCase(
+                        "X-Companion-Token")) {
+                    // DevDen Companion read credential.
+                    // Scoped to /api/companion/* only:
+                    // it is never a PairHub token and
+                    // grants nothing outside that prefix.
+                    companionTokenHdr = hv;
+                }
                 if (hn.equalsIgnoreCase("Cookie")) {
                     // v3.59: the preview's cookie rides
                     // into route() for its own gate.
@@ -1253,7 +1665,17 @@ public final class IdeServer {
                 s.close();
                 return;
             }
+            // Companion routes carry their OWN gate
+            // (X-Companion-Token, pairing code, or
+            // loopback-only control/ingest) in
+            // handleCompanion; the PairHub gate must not
+            // pre-empt it - a DevDen backend holds no
+            // pair token, and a companion token must
+            // never satisfy this gate for other routes.
+            boolean companionPath = reqPath.startsWith(
+                "/api/companion/");
             if (!loopback && reqPath.startsWith("/api/")
+                    && !companionPath
                     && !reqPath.equals("/api/pair/join")
                     && !PairHub.validToken(pairTokenHdr)) {
                 sendJson(out, 401, "{\"error\":"
@@ -1262,7 +1684,7 @@ public final class IdeServer {
                 s.close();
                 return;
             }
-            if (!loopback
+            if (!loopback && !companionPath
                     && "viewer".equals(
                         PairHub.roleOf(pairTokenHdr))
                     && method.equals("POST")
@@ -1360,7 +1782,7 @@ public final class IdeServer {
                 };
             try {
                 route(s, rout, method, target, body,
-                      cookieHdr);
+                      cookieHdr, companionTokenHdr);
             } catch (Exception e) {
                 if (!wrote[0]) {
                     try {
@@ -1386,6 +1808,11 @@ public final class IdeServer {
        mirror of the desktop server's ssh glue. */
     private static boolean sshAllowed(String path,
                                       String method) {
+        // Companion serves ingested session state, not
+        // workspace files, so it keeps working while an
+        // SSH workspace is active (its own gates apply).
+        if (path.startsWith("/api/companion/"))
+            return true;
         if (method.equals("GET")) {
             return path.equals("/api/health")
                 || path.equals("/api/workspace")
@@ -1560,7 +1987,9 @@ public final class IdeServer {
 
     private void route(Socket s, OutputStream out, String method,
                        String target, byte[] body,
-                       String cookieHdr) throws IOException {
+                       String cookieHdr,
+                       String companionTokenHdr)
+            throws IOException {
         String path = target;
         String query = "";
         int q = target.indexOf('?');
@@ -1580,6 +2009,11 @@ public final class IdeServer {
             return;
         }
 
+        if (path.startsWith("/api/companion/")) {
+            handleCompanion(s, out, method, path, query,
+                body, companionTokenHdr);
+            return;
+        }
         if (path.equals("/api/health")) {
             sendJson(out, "{\"model\":\"" + (brain.isLoaded() ? "up" : "down")
                 + "\",\"modelName\":" + Json.quote(modelName)
@@ -1677,8 +2111,9 @@ public final class IdeServer {
                 }
                 pvEnsurePoller();
                 // LAN sharing binds the socket wide;
-                // anything else binds it back.
-                setLanBound(share);
+                // anything else binds it back (unless
+                // companion holds the bind).
+                updateLanBound();
             } catch (Exception e) {
                 sendJson(out, 400, "{\"error\":"
                     + Json.quote(msg(e)) + "}");
@@ -10674,7 +11109,10 @@ public final class IdeServer {
     private void writeHead(OutputStream out, int status, String type,
                            int length) throws IOException {
         String reason = status == 200 ? "OK" : status == 400
-            ? "Bad Request" : status == 404 ? "Not Found" : "Error";
+            ? "Bad Request" : status == 401 ? "Unauthorized"
+            : status == 403 ? "Forbidden"
+            : status == 404 ? "Not Found"
+            : status == 429 ? "Too Many Requests" : "Error";
         StringBuilder h = new StringBuilder();
         h.append("HTTP/1.1 ").append(status).append(' ').append(reason)
          .append("\r\nContent-Type: ").append(type)
@@ -10914,6 +11352,13 @@ public final class IdeServer {
        be opened (git then runs without a token and the
        remote's own auth error is the honest answer). */
     private GitTokenStore gitTokens;
+
+    /* DevDen Companion Phase 1 hub (read-only session
+       sharing with a paired DevDen backend). Routes
+       under /api/companion/* are dispatched to
+       handleCompanion; the hub owns pairing, the event
+       ring buffer, and the sharing toggles. */
+    private CompanionHub companion;
 
     private String storedTokenForUrl(String url) {
         if (gitTokens == null || url == null) return "";

@@ -51,6 +51,17 @@ final class GitTokenKeystore {
         return forFile(ctx, "backup-sched.dat");
     }
 
+    /* DevDen Companion Phase 1: the companion hub's
+       persisted record (companion-devices.dat) - the
+       enabled/sharing settings plus paired-device
+       token HASHES (CompanionHub never persists a
+       plaintext token), encrypted exactly like git
+       tokens under the same Keystore key, in its own
+       file so revoking a TV touches nothing else. */
+    static GitTokenStore forCompanion(Context ctx) {
+        return forFile(ctx, "companion-devices.dat");
+    }
+
     private static GitTokenStore forFile(Context ctx,
             String name) {
         return new GitTokenStore(
