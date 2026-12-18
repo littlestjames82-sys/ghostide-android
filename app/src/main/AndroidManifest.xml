@@ -108,6 +108,14 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Phase 2 :ai_local: model process, bound-only,
+             never started, no FGS. Only bound when the
+             aiLocalProcess pref is on (default off). -->
+        <service
+            android:name=".AiService"
+            android:exported="false"
+            android:process=":ai_local" />
+
         <service
             android:name=".RunService"
             android:exported="false"
