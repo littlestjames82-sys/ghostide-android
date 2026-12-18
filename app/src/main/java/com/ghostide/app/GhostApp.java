@@ -35,9 +35,29 @@ public class GhostApp extends Application {
     private static final AtomicBoolean HANDLING =
         new AtomicBoolean(false);
 
+    /** :ai_local gets minimal init: its Java crashes are
+     *  recoverable (AiClient death callback), and writing
+     *  the shared last_crash.txt would wrongly trigger
+     *  MainActivity's crash screen. Native death is
+     *  signalled by linkToDeath, not this handler. */
+    static boolean isAiLocalProcess() {
+        try {
+            java.io.BufferedReader r =
+                new java.io.BufferedReader(
+                    new java.io.FileReader("/proc/self/cmdline"));
+            String name = r.readLine();
+            r.close();
+            return name != null
+                && name.contains(":ai_local");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        if (isAiLocalProcess()) return;
         final Thread.UncaughtExceptionHandler previous =
             Thread.getDefaultUncaughtExceptionHandler();
         final Application app = this;

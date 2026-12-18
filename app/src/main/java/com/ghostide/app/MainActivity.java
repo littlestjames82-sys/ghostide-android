@@ -40,7 +40,6 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import com.ghostbot.app.LlamaBrain;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -107,7 +106,7 @@ public class MainActivity extends Activity {
     private static final int DIM = Color.rgb(154, 159, 176);
     private static final int GREEN = Color.rgb(44, 110, 73);
 
-    private final LlamaBrain brain = new LlamaBrain();
+    private final AiClient brain = new AiClient();
     private IdeServer server;
     private WebView webView;
     private boolean inHelp = false;
@@ -261,11 +260,13 @@ public class MainActivity extends Activity {
        Dismiss button. */
     private void startAfterCrashCheck() {
         seedWorkspace();
-        if (!LlamaBrain.LIBS_LOADED) {
+        brain.init(this);
+        if (!brain.aiLocalProcess()
+                && !AiClient.LIBS_LOADED) {
             showMessage("On-device engine failed to load",
                 "The bundled llama.cpp libraries could not be loaded on "
                 + "this device (arm64-v8a required).\n\n"
-                + LlamaBrain.LIBS_ERROR);
+                + AiClient.LIBS_ERROR);
             return;
         }
         recoverStuckModelSelection();
@@ -309,13 +310,19 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        brain.onTrimMemory(level);
+    }
+
+    @Override
     protected void onDestroy() {
         if (composerRec != null) {
             try { composerRec.destroy(); } catch (Exception ignored) {}
             composerRec = null;
             composerListening = false;
         }
-        brain.free();
+        brain.shutdown();
         super.onDestroy();
     }
 
@@ -1884,11 +1891,13 @@ public class MainActivity extends Activity {
 
         @android.webkit.JavascriptInterface
         public void runStarted(final String taskTitle) {
+            brain.pin(); // no idle unload mid agent run
             RunService.start(MainActivity.this, taskTitle);
         }
 
         @android.webkit.JavascriptInterface
         public void runEnded() {
+            brain.unpin();
             RunService.stop(MainActivity.this);
             try {
                 NotificationManager nm =

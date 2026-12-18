@@ -30,12 +30,13 @@ javac -d "$OUT" \
   "$APP/DemoSupport.java" \
   "$APP/BatterySaver.java" \
   "$APP/RootsStore.java" \
-  "$APP/CompanionHub.java" \
+  "$APP/CompanionHub.java" "$APP/AiLifecycle.java" \
+  "$APP/AiProtocol.java" \
   BkTest.java ZgTest.java PcTest.java PhTest.java \
   RsTest.java GtTest.java PgTest.java VcTest.java \
   TkTest.java SvTest.java PrTest.java CrTest.java \
   SshTest.java SbTest.java PvTest.java SnTest.java \
-  MrTest.java DmTest.java BsTest.java CpTest.java
+  MrTest.java DmTest.java BsTest.java CpTest.java AiTest.java
 java -cp "$OUT" com.ghostide.app.BkTest
 java -cp "$OUT" com.ghostide.app.ZgTest
 java -cp "$OUT" com.ghostide.app.PcTest
@@ -56,4 +57,5 @@ java -cp "$OUT" com.ghostide.app.MrTest
 java -cp "$OUT" com.ghostide.app.DmTest
 java -cp "$OUT" com.ghostide.app.BsTest
 java -cp "$OUT" com.ghostide.app.CpTest
+java -cp "$OUT" com.ghostide.app.AiTest
 echo "JVM SUITES OK"
