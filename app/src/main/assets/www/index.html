@@ -622,6 +622,7 @@ setTimeout(function () {
     <button id="toolDebug">Debug this file</button>
     <button id="toolFix">Fix my tests (AI)</button>
     <button id="toolTemplates">New project from template</button>
+    <button id="toolAppBuilder">🏗 Build an app (AI)</button>
     <button id="toolPair">Pair mode</button>
     <button id="toolSync">LAN sync</button>
     <button id="toolWebPreview">Web preview</button>
@@ -1341,6 +1342,16 @@ setTimeout(function () {
   <label>Three-finger tap on the editor
     <select id="setGestureThree"></select></label>
   <p class="dim">Touchscreen only - these gestures never trigger with a mouse, and this section hides on devices without touch. A two- or three-finger tap on the focused editor runs the chosen action. Both fingers must land together and lift again quickly without sliding, so scrolling, pinch zoom and text selection are never mistaken for a tap. The first time a gesture fires, the app explains it on screen.</p>
+  </div>
+  <div id="companionSettings">
+  <h4>DEVDEN COMPANION</h4>
+  <label><input type="checkbox" id="setCompanion"> Share agent sessions with DevDen TV (read-only; approvals stay on this phone)</label>
+  <label><input type="checkbox" id="setCompanionDiffs"> Share diffs for the session (default off)</label>
+  <label><input type="checkbox" id="setCompanionLogs"> Share build/test logs for the session (default off)</label>
+  <p class="dim" id="setCompanionStatus">Companion is off. Nothing is shared.</p>
+  <p class="dim" id="setCompanionDevices">No paired devices.</p>
+  <div class="optRow"><button id="setCompanionRegen" type="button">New pairing code</button><button id="setCompanionRevoke" type="button">Revoke paired devices</button></div>
+  <p class="dim">Off by default, and nothing leaves this phone while it is off. When on, a paired DevDen backend on the same Wi-Fi can watch the agent session - task, tool calls, files touched, build/test results, and approval requests - on the TV. The TV cannot approve, deny, or run anything; every approval is still decided here. Diff and log bodies are shared only while their own toggles above are on. Pair from the DevDen backend with the code shown here; revoke any time and sharing stops at once.</p>
   </div>
   <h4>GIT ACCOUNTS</h4>
   <div id="gitAcctAndroid">

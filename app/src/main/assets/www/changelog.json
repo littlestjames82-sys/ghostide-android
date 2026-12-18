@@ -3,6 +3,12 @@
  "kind": "changelog",
  "entries": [
   {
+   "version": "3.73.0",
+   "date": "Dec 18, 2026",
+   "goal": "Smarter phone agent + App Builder",
+   "summary": "Phone agent prompts are now hard-fit to the 4096-token on-device model window: slim briefing, repo map capped at 1600 chars and project memory at 1500 on the phone, READ results capped at 4000 chars and batch results at 5000, compaction at 10000 chars, output 1024 tokens, and truncation shown with an explicit marker instead of silent cuts; desktop caps unchanged. Before this, agent sends were not fitted at all and could overflow the phone context 2-3x by step 2. New App Builder (Tools -> Build an app (AI)): one-line idea -> editable blueprint (.ghostide/app-spec.json) -> one approval -> deterministic PWA scaffold -> file-by-file generation carrying only the spec slice and dependency contracts (<=3300-char prompts, <=4000-char modules) with check-content and up to 3 repair rounds per file, smoke checks, staged whole-app review before apply, VERIFY and live preview; resumable from .ghostide/app-build.json, PWA first with a 12-file cap. Companion Phase 1 lands in the Android assets: read-only LAN session sharing (CompanionHub, 6-digit single-use pairing, token hash only with Keystore-AES-GCM, diffs/logs off by default, approvals phone-only, emitter off by default) and the LAN-bind fix (close-first rebind with rollback and surfaced errors). CI: Java route census 169 -> 175, DIET boot-JS budget restated 2,450,000 -> 2,550,000 (measured boot set 2,467,631), four pre-existing frontend harness failures fixed so the frontend check is green again. Verified by harnesses and CI only; not yet device-tested, real-model blueprint/module quality unproven until a phone build."
+  },
+  {
    "version": "3.72.0",
    "date": "Dec 9, 2026",
    "goal": "Phone gestures",

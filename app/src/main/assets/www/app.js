@@ -4726,7 +4726,10 @@ var settings = Object.assign(
     gestures: true,
     gestureTwo: "undo",
     gestureThree: "redo",
-    activityLog: true
+    activityLog: true,
+    companionEnabled: false,
+    companionShareDiffs: false,
+    companionShareLogs: false
   },
   JSON.parse(localStorage.getItem("ghostide-settings") || "{}")
 );
@@ -21045,7 +21048,10 @@ async function openApprovePanel() {
             "/api/approve/decide",
             { id: it.id, decision: "deny" }
           );
-          if (!r.error) done++;
+          if (!r.error) {
+            done++;
+            companionQueueResolved(it.id, "deny");
+          }
         } catch (e) {
         }
       }
@@ -21148,6 +21154,7 @@ async function openApprovePanel() {
           );
           box.textContent = r.error || (dec === "approve" ? r.executed ? "Approved and carried out: " + r.output : "Approved and recorded. " + (r.output || "") : "Denied and recorded. Nothing was executed.");
           if (!r.error) {
+            companionQueueResolved(it.id, dec);
             const note = document.createElement("div");
             note.className = "dim";
             note.textContent = "Reopen the Approve queue to decide the rest.";
@@ -21178,6 +21185,8 @@ async function openApprovePanel() {
               { id: it.id, decision: dec }
             );
             lines.push(it.id + ": " + (r.error || (r.executed ? "carried out - " + r.output : dec === "approve" ? "recorded - " + (r.output || "") : "denied, not executed")));
+            if (!r.error)
+              companionQueueResolved(it.id, dec);
           } catch (e) {
             lines.push(it.id + ": could not reach the server");
           }
@@ -22689,6 +22698,7 @@ var I18N = {
   toolDebug: { en: "Debug this file", es: "Depurar este archivo" },
   toolFix: { en: "Fix my tests (AI)", es: "Reparar mis pruebas (IA)" },
   toolTemplates: { en: "New project from template", es: "Nuevo proyecto desde plantilla" },
+  toolAppBuilder: { en: "\u{1F3D7} Build an app (AI)", es: "\u{1F3D7} Crear una app (IA)" },
   toolPair: { en: "Pair mode", es: "Modo en pareja" },
   toolSync: { en: "LAN sync", es: "Sincronizaci\xF3n LAN" },
   toolDepHealth: { en: "Dependency health", es: "Salud de dependencias" },
@@ -26920,6 +26930,7 @@ var COMMANDS = [
   { title: "Debug this file", run: () => $("toolDebug").click() },
   { title: "Fix my tests (AI)", run: () => $("toolFix").click() },
   { title: "New project from template", run: () => $("toolTemplates").click() },
+  { title: "Build an app (AI)", run: () => $("toolAppBuilder").click() },
   { title: "Pair mode", run: () => $("toolPair").click() },
   { title: "LAN sync", run: () => $("toolSync").click() },
   { title: "Dependency health", run: () => $("toolDepHealth").click() },
@@ -27572,14 +27583,19 @@ $("toolCheckAll").onclick = async () => {
   }
 };
 var repoMapOnce = false;
-var repoMapCache = { at: 0, text: "" };
-async function getRepoMap() {
-  if (Date.now() - repoMapCache.at < 6e4 && repoMapCache.text)
+var repoMapCache = { at: 0, text: "", budget: 0 };
+async function getRepoMap(budgetChars) {
+  const budget = budgetChars || 6e3;
+  if (Date.now() - repoMapCache.at < 6e4 && repoMapCache.text && repoMapCache.budget === budget)
     return repoMapCache.text;
-  const r = await fetch("/api/repomap?budget=6000");
+  const r = await fetch("/api/repomap?budget=" + budget);
   const d = await r.json();
   if (d.error) throw new Error(d.error);
-  repoMapCache = { at: Date.now(), text: d.map || "" };
+  repoMapCache = {
+    at: Date.now(),
+    text: d.map || "",
+    budget
+  };
   return repoMapCache.text;
 }
 function renderAtlas(box, st) {
@@ -28112,6 +28128,90 @@ function compactAgentMessages(messages, summary, limit) {
     content: "Earlier steps were compacted to save context. " + summary + " Continue with one action, or a batch of read-only actions."
   }], tail);
 }
+var AGENT_CTX_TRUNC_MARK = "\n(truncated to fit the context window)";
+function agentCtxBudget(ctxTokens) {
+  const ctx = Number(ctxTokens) || 8192;
+  const desk = {
+    mapChars: 6e3,
+    memChars: 8e3,
+    readChars: 12e3,
+    batchChars: 16e3,
+    compactChars: 56e3,
+    promptChars: 0,
+    maxOutTokens: 2048
+  };
+  const phone = {
+    mapChars: 1600,
+    memChars: 1500,
+    readChars: 4e3,
+    batchChars: 5e3,
+    compactChars: 1e4,
+    promptChars: 11e3,
+    maxOutTokens: 1024
+  };
+  if (ctx >= 8192) return desk;
+  if (ctx === 4096) return phone;
+  const out = {};
+  if (ctx > 4096) {
+    const t2 = (ctx - 4096) / 4096;
+    for (const k of Object.keys(phone))
+      out[k] = Math.round(phone[k] + (desk[k] - phone[k]) * t2);
+    out.promptChars = Math.round(
+      (ctx - out.maxOutTokens) * 4 * 0.9
+    );
+    return out;
+  }
+  const t = Math.max(0.4, ctx / 4096);
+  for (const k of Object.keys(phone))
+    out[k] = Math.max(400, Math.round(phone[k] * t));
+  out.maxOutTokens = Math.max(
+    256,
+    Math.round(phone.maxOutTokens * t)
+  );
+  return out;
+}
+function agentCtxCut(text, cap) {
+  const str = String(text == null ? "" : text);
+  if (!cap || str.length <= cap) return str;
+  return str.slice(0, cap) + AGENT_CTX_TRUNC_MARK;
+}
+function agentCtxTotal(messages) {
+  let total = 0;
+  for (const m of messages)
+    total += m && m.content ? m.content.length : 0;
+  return total;
+}
+function fitAgentMessages(messages, cap) {
+  if (!cap || !Array.isArray(messages) || agentCtxTotal(messages) <= cap) return messages;
+  let out = messages.map((m) => ({ role: m.role, content: m.content || "" }));
+  let dropped = 0;
+  while (agentCtxTotal(out) > cap && out.length > 3) {
+    out.splice(2, 1);
+    dropped++;
+  }
+  if (dropped)
+    out.splice(2, 0, { role: "user", content: "(earlier steps were dropped to fit the context window; the briefing, task and latest result are intact)" });
+  while (agentCtxTotal(out) > cap) {
+    let idx = -1, len = 0;
+    for (let i = 1; i < out.length; i++)
+      if (out[i].content.length > len) {
+        len = out[i].content.length;
+        idx = i;
+      }
+    if (idx < 0 || len <= AGENT_CTX_TRUNC_MARK.length) {
+      idx = 0;
+      len = out[0].content.length;
+      if (len <= AGENT_CTX_TRUNC_MARK.length) break;
+    }
+    const excess = agentCtxTotal(out) - cap;
+    const keep = Math.max(0, len - excess - AGENT_CTX_TRUNC_MARK.length);
+    out[idx] = {
+      role: out[idx].role,
+      content: out[idx].content.slice(0, keep) + AGENT_CTX_TRUNC_MARK
+    };
+  }
+  return out;
+}
 function buildDiskCheckpoint(task, originals, deletedOriginals) {
   return {
     kind: "ghostide-checkpoint",
@@ -28128,6 +28228,11 @@ function checkpointFileName(date) {
   return ".ghostide/checkpoints/ckpt-" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + ".json";
 }
 window.__ghostParseAgent2 = parseAgent2Action;
+window.__ghostAgentCtx = {
+  agentCtxBudget,
+  fitAgentMessages,
+  agentCtxCut
+};
 window.__ghostApplyEdit = applyEditPatch;
 var RUN_CKPT_MAX_CHARS = 512e3;
 var RUN_RECORD_MAX_STEPS = 400;
@@ -30474,6 +30579,884 @@ function renderAgentTodos(todos, checkpoints) {
   }
   $("todoPanel").classList.remove("hidden");
 }
+var DC_PROTOCOL_VERSION = 1;
+var DC_INGEST_PATH = "/api/companion/ingest";
+var DC_STATUS_PATH = "/api/companion/status";
+var DC_CONTROL_PATH = "/api/companion/control";
+var DC_MAX_QUEUE = 200;
+var DC_BATCH_MAX = 50;
+var DC_HEARTBEAT_MS = 15e3;
+var DC_MESSAGE_MAX = 280;
+var DC_EXACT_MAX = 2e3;
+var DC_DIFF_LINES_MAX = 200;
+var DC_LOG_LINES_MAX = 20;
+var DC_APPROVAL_TTL_MS = 12e4;
+var DC_EVENT_TYPES = [
+  "session.started",
+  "task.updated",
+  "tool.proposed",
+  "tool.executed",
+  "approval.requested",
+  "approval.resolved",
+  "file.changed",
+  "build.result",
+  "test.result",
+  "agent.message",
+  "session.ended",
+  "heartbeat"
+];
+function dcConfig(s) {
+  s = s || {};
+  return {
+    enabled: s.companionEnabled === true,
+    shareDiffs: s.companionShareDiffs === true,
+    shareLogs: s.companionShareLogs === true
+  };
+}
+function dcCap(text, n) {
+  const t = String(text == null ? "" : text);
+  return t.length > n ? t.slice(0, n) : t;
+}
+function dcRedact(text) {
+  return String(text == null ? "" : text).replace(/\bBearer\s+\S+/gi, "Bearer [redacted]").replace(
+    /([a-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|authorization)[a-z0-9_-]*\s*[:=]\s*)(?!(?:Bearer\s+)?\[redacted\])\S+/gi,
+    "$1[redacted]"
+  ).replace(/(\/\/[^/\s:@]+:)[^/\s@]+@/g, "$1[redacted]@").replace(
+    /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
+    "[redacted]"
+  ).replace(
+    /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+    "[redacted]"
+  ).replace(/\bsk-[A-Za-z0-9_-]{20,}\b/g, "[redacted]");
+}
+function dcClean(text, n) {
+  return dcCap(dcRedact(text).replace(/\s+/g, " ").trim(), n);
+}
+function dcSha256Hex(text) {
+  const K = [
+    1116352408,
+    1899447441,
+    3049323471,
+    3921009573,
+    961987163,
+    1508970993,
+    2453635748,
+    2870763221,
+    3624381080,
+    310598401,
+    607225278,
+    1426881987,
+    1925078388,
+    2162078206,
+    2614888103,
+    3248222580,
+    3835390401,
+    4022224774,
+    264347078,
+    604807628,
+    770255983,
+    1249150122,
+    1555081692,
+    1996064986,
+    2554220882,
+    2821834349,
+    2952996808,
+    3210313671,
+    3336571891,
+    3584528711,
+    113926993,
+    338241895,
+    666307205,
+    773529912,
+    1294757372,
+    1396182291,
+    1695183700,
+    1986661051,
+    2177026350,
+    2456956037,
+    2730485921,
+    2820302411,
+    3259730800,
+    3345764771,
+    3516065817,
+    3600352804,
+    4094571909,
+    275423344,
+    430227734,
+    506948616,
+    659060556,
+    883997877,
+    958139571,
+    1322822218,
+    1537002063,
+    1747873779,
+    1955562222,
+    2024104815,
+    2227730452,
+    2361852424,
+    2428436474,
+    2756734187,
+    3204031479,
+    3329325298
+  ];
+  const bytes = [];
+  const s = String(text == null ? "" : text);
+  for (let i = 0; i < s.length; i++) {
+    let c = s.codePointAt(i);
+    if (c > 65535) i++;
+    if (c < 128) bytes.push(c);
+    else if (c < 2048) {
+      bytes.push(192 | c >> 6, 128 | c & 63);
+    } else if (c < 65536) {
+      bytes.push(
+        224 | c >> 12,
+        128 | c >> 6 & 63,
+        128 | c & 63
+      );
+    } else {
+      bytes.push(
+        240 | c >> 18,
+        128 | c >> 12 & 63,
+        128 | c >> 6 & 63,
+        128 | c & 63
+      );
+    }
+  }
+  const bitLen = bytes.length * 8;
+  bytes.push(128);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  for (let i = 7; i >= 0; i--)
+    bytes.push(Math.floor(bitLen / Math.pow(2, i * 8)) & 255);
+  let h0 = 1779033703, h1 = 3144134277, h2 = 1013904242, h3 = 2773480762, h4 = 1359893119, h5 = 2600822924, h6 = 528734635, h7 = 1541459225;
+  const rotr = (x, n) => x >>> n | x << 32 - n;
+  const w = new Array(64);
+  for (let off = 0; off < bytes.length; off += 64) {
+    for (let i = 0; i < 16; i++)
+      w[i] = bytes[off + i * 4] << 24 | bytes[off + i * 4 + 1] << 16 | bytes[off + i * 4 + 2] << 8 | bytes[off + i * 4 + 3];
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ w[i - 15] >>> 3;
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ w[i - 2] >>> 10;
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1 | 0;
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = e & f ^ ~e & g;
+      const t1 = h + S1 + ch + K[i] + w[i] | 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = a & b ^ a & c ^ b & c;
+      const t2 = S0 + maj | 0;
+      h = g;
+      g = f;
+      f = e;
+      e = d + t1 | 0;
+      d = c;
+      c = b;
+      b = a;
+      a = t1 + t2 | 0;
+    }
+    h0 = h0 + a | 0;
+    h1 = h1 + b | 0;
+    h2 = h2 + c | 0;
+    h3 = h3 + d | 0;
+    h4 = h4 + e | 0;
+    h5 = h5 + f | 0;
+    h6 = h6 + g | 0;
+    h7 = h7 + h | 0;
+  }
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("");
+}
+function dcActionHash(exactAction) {
+  return dcSha256Hex("devden-companion-v1\n" + String(exactAction == null ? "" : exactAction));
+}
+function dcRiskForAction(act) {
+  const t = act && act.type || "";
+  if (t === "delete") return "high";
+  if (t === "run") {
+    const cmd2 = String(act.command || "");
+    return /\b(rm\s+-[a-z]*[rf]|git\s+push|npm\s+publish|cargo\s+publish|sudo\b|mkfs|dd\s+if=|drop\s+table|shutdown|reboot|curl[^|]*\|\s*(sh|bash)|wget[^|]*\|\s*(sh|bash)|chmod\s+-R|chown\s+-R)\b/i.test(cmd2) ? "high" : "medium";
+  }
+  if (t === "mcp")
+    return /delete|publish|deploy|destroy|remove/i.test(String(act.tool || "")) ? "high" : "medium";
+  if (t === "write" || t === "edit" || t === "editbad") return "medium";
+  return "low";
+}
+function dcToolName(act) {
+  const t = act && act.type || "unknown";
+  if (t === "mcp")
+    return "mcp:" + dcCap(act.server || "?", 40) + "." + dcCap(act.tool || "?", 60);
+  if (t === "eco") return "eco:" + dcCap(act.tool, 40);
+  if (t === "git") return "git:" + dcCap(act.what, 20);
+  return dcCap(t, 40);
+}
+function dcToolSummary(act) {
+  const t = act && act.type || "";
+  const path = dcClean(act && act.path, 160);
+  switch (t) {
+    case "read":
+      return "Read " + path;
+    case "search":
+      return "Search " + dcClean(act.query, 120);
+    case "semantic":
+      return "Semantic search " + dcClean(act.query, 120);
+    case "list":
+      return "List " + (path || "workspace files");
+    case "write":
+      return "Stage write " + path;
+    case "edit":
+      return "Stage edit " + path;
+    case "editbad":
+      return "Edit " + path + " (no patch)";
+    case "run":
+      return "Run " + dcClean(act.command, 200);
+    case "delete":
+      return "Stage delete " + path;
+    case "todo":
+      return "Plan: " + dcClean(act.text, 160);
+    case "stepdone":
+      return "Plan done: " + dcClean(act.text, 160);
+    case "check":
+      return "Check staged files";
+    case "mcp":
+      return "MCP " + dcClean(act.server, 40) + "." + dcClean(act.tool, 60);
+    case "explore":
+      return "Explore " + dcClean(act.question, 160);
+    case "note":
+      return "Save agent note";
+    case "reverse":
+      return "Inspect " + path;
+    case "eco":
+      return "Run Ghost tool " + dcClean(act.tool, 40);
+    case "git":
+      return "Git " + dcClean(act.what, 20);
+    case "verify":
+      return "Verify pipeline";
+    case "test":
+      return "Run tests" + (path ? " " + path : "");
+    case "context":
+      return "Read repo map";
+    case "done":
+      return "Finish task";
+    case "ask":
+      return "Ask the user";
+    default:
+      return dcClean(t || "action", 80);
+  }
+}
+function dcExactAction(kind, act) {
+  if (kind === "run")
+    return dcCap(
+      dcRedact(act && act.command),
+      DC_EXACT_MAX
+    );
+  if (kind === "delete")
+    return dcCap(
+      "DELETE " + (act && act.path || ""),
+      DC_EXACT_MAX
+    );
+  if (kind === "mcp") {
+    let args = "";
+    try {
+      args = JSON.stringify(act && act.args || {}).slice(0, 300);
+    } catch (e) {
+      args = "{}";
+    }
+    return dcCap(
+      dcRedact("MCP " + (act && act.server || "?") + "." + (act && act.tool || "?") + " " + args),
+      DC_EXACT_MAX
+    );
+  }
+  return dcCap(
+    dcRedact(dcToolSummary(act)),
+    DC_EXACT_MAX
+  );
+}
+function dcApprovalPayload(o) {
+  const exact = dcCap(o.exactAction, DC_EXACT_MAX);
+  return {
+    approvalId: dcCap(o.approvalId, 128),
+    actionSummary: dcClean(o.actionSummary, 280),
+    exactAction: exact,
+    actionHash: dcActionHash(exact),
+    risk: ["low", "medium", "high"].includes(o.risk) ? o.risk : "medium",
+    expiresAt: o.expiresAt,
+    queued: o.queued === true,
+    expiryIsDisplayOnly: true
+  };
+}
+function dcEvent(sessionId, seq, ts, type, payload, extra) {
+  if (!DC_EVENT_TYPES.includes(type)) return null;
+  const ev = {
+    protocolVersion: DC_PROTOCOL_VERSION,
+    seq,
+    sessionId: dcCap(sessionId, 128),
+    ts,
+    type,
+    payload: payload || {}
+  };
+  if (extra && extra.diff) ev.diff = extra.diff;
+  if (extra && extra.logLines && extra.logLines.length)
+    ev.logLines = extra.logLines;
+  return ev;
+}
+function dcQueuePush(queue, item, max) {
+  const q = queue.slice();
+  q.push(item);
+  let dropped = 0;
+  while (q.length > max) {
+    q.shift();
+    dropped++;
+  }
+  return { queue: q, dropped };
+}
+function dcOutcomeState(outcome) {
+  if (outcome === "done") return "done";
+  if (outcome === "failed" || outcome === "looping")
+    return "failed";
+  if (outcome === "asked") return "waiting";
+  return "idle";
+}
+function dcDiff(original, staged, path) {
+  const oldLines = original == null ? [] : String(original).split("\n");
+  const newLines = staged == null ? [] : String(staged).split("\n");
+  let ops;
+  if (oldLines.length * newLines.length <= 36e4) {
+    const dp = [];
+    for (let i2 = 0; i2 <= oldLines.length; i2++)
+      dp.push(new Array(newLines.length + 1).fill(0));
+    for (let i2 = oldLines.length - 1; i2 >= 0; i2--)
+      for (let j2 = newLines.length - 1; j2 >= 0; j2--)
+        dp[i2][j2] = oldLines[i2] === newLines[j2] ? dp[i2 + 1][j2 + 1] + 1 : Math.max(dp[i2 + 1][j2], dp[i2][j2 + 1]);
+    ops = [];
+    let i = 0, j = 0;
+    while (i < oldLines.length && j < newLines.length) {
+      if (oldLines[i] === newLines[j]) {
+        ops.push([" ", oldLines[i]]);
+        i++;
+        j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        ops.push(["-", oldLines[i]]);
+        i++;
+      } else {
+        ops.push(["+", newLines[j]]);
+        j++;
+      }
+    }
+    while (i < oldLines.length)
+      ops.push(["-", oldLines[i++]]);
+    while (j < newLines.length)
+      ops.push(["+", newLines[j++]]);
+  } else {
+    ops = oldLines.map((l) => ["-", l]).concat(newLines.map((l) => ["+", l]));
+  }
+  let additions = 0, deletions = 0;
+  for (const op of ops) {
+    if (op[0] === "+") additions++;
+    if (op[0] === "-") deletions++;
+  }
+  const keep = new Array(ops.length).fill(false);
+  ops.forEach((op, idx) => {
+    if (op[0] === " ") return;
+    for (let k = Math.max(0, idx - 3); k <= Math.min(ops.length - 1, idx + 3); k++)
+      keep[k] = true;
+  });
+  const lines = ["@@ staged " + dcCap(path, 200) + " (not saved yet) @@"];
+  let gap = false;
+  ops.forEach((op, idx) => {
+    if (!keep[idx]) {
+      gap = true;
+      return;
+    }
+    if (gap && lines.length > 1) lines.push("...");
+    gap = false;
+    lines.push(op[0] + dcCap(op[1], 500));
+  });
+  return {
+    path: dcCap(path, 256),
+    additions,
+    deletions,
+    lines: lines.slice(0, DC_DIFF_LINES_MAX),
+    truncated: lines.length > DC_DIFF_LINES_MAX
+  };
+}
+function dcParseTestResult(text) {
+  const m = String(text || "").match(
+    /^Tests: (\d+) passed, (\d+) failed/
+  );
+  if (!m) return null;
+  const passed = Number(m[1]), failed = Number(m[2]);
+  return {
+    ok: failed === 0,
+    summary: passed + " passed, " + failed + " failed",
+    counts: {
+      passed,
+      failed,
+      total: passed + failed
+    }
+  };
+}
+function dcParseVerifyResult(text) {
+  const m = String(text || "").match(
+    /^Verify pipeline: evidence level ([^;]+); (\d+) checked, (\d+) problem\(s\); tests (\d+)\/(\d+) passed\./
+  );
+  if (!m) return null;
+  const problems = Number(m[3]);
+  const passed = Number(m[4]), total = Number(m[5]);
+  return {
+    ok: problems === 0 && passed === total,
+    summary: "Verify " + dcClean(m[1], 40) + ": " + m[2] + " checked, " + problems + " problem(s), tests " + passed + "/" + total,
+    counts: {
+      checked: Number(m[2]),
+      problems,
+      passed,
+      failed: total - passed,
+      total
+    }
+  };
+}
+function dcLogLines(text) {
+  return String(text == null ? "" : text).split("\n").map((l) => dcCap(dcRedact(l), 500)).filter((l) => l.trim().length).slice(-DC_LOG_LINES_MAX);
+}
+function dcStatusLine(st) {
+  if (!st) return "Companion status unavailable on this device (phone only).";
+  if (!st.enabled)
+    return "Companion is off. Nothing is shared.";
+  const devs = Array.isArray(st.devices) ? st.devices.length : 0;
+  return "Companion is on (read-only). Pairing code " + (st.pairingCode || "-") + (st.ips && st.ips.length ? " - phone " + st.ips.join(", ") + ":" + (st.port || 18763) : " - no Wi-Fi address yet") + " - " + devs + " paired device(s)" + (st.bindError ? " - LAN bind failed: " + dcClean(st.bindError, 120) : "") + ".";
+}
+try {
+  window.__ghostCompanion = {
+    DC_PROTOCOL_VERSION,
+    DC_INGEST_PATH,
+    DC_STATUS_PATH,
+    DC_CONTROL_PATH,
+    DC_MAX_QUEUE,
+    DC_BATCH_MAX,
+    DC_HEARTBEAT_MS,
+    DC_MESSAGE_MAX,
+    DC_APPROVAL_TTL_MS,
+    DC_EVENT_TYPES,
+    dcConfig,
+    dcCap,
+    dcRedact,
+    dcClean,
+    dcSha256Hex,
+    dcActionHash,
+    dcRiskForAction,
+    dcToolName,
+    dcToolSummary,
+    dcExactAction,
+    dcApprovalPayload,
+    dcEvent,
+    dcQueuePush,
+    dcOutcomeState,
+    dcDiff,
+    dcParseTestResult,
+    dcParseVerifyResult,
+    dcLogLines,
+    dcStatusLine
+  };
+} catch (e) {
+}
+var dcState = {
+  cfg: dcConfig(settings),
+  available: null,
+  sessionId: "",
+  task: "",
+  repo: "",
+  branch: "",
+  state: "idle",
+  active: false,
+  seq: 0,
+  queue: [],
+  dropped: 0,
+  flushing: false,
+  flushTimer: null,
+  heartbeatTimer: null,
+  approvalSeq: 0,
+  retries: 0
+};
+function companionSyncSettings() {
+  settings.companionEnabled = dcState.cfg.enabled;
+  settings.companionShareDiffs = dcState.cfg.shareDiffs;
+  settings.companionShareLogs = dcState.cfg.shareLogs;
+  try {
+    saveSettings();
+  } catch (e) {
+  }
+}
+function companionScheduleFlush(immediate) {
+  if (dcState.flushTimer && !immediate) return;
+  if (dcState.flushTimer)
+    clearTimeout(dcState.flushTimer);
+  dcState.flushTimer = setTimeout(() => {
+    dcState.flushTimer = null;
+    companionFlush();
+  }, immediate ? 0 : 250);
+}
+function companionEmit(type, payload, extra) {
+  try {
+    if (!dcState.cfg.enabled) return false;
+    if (!dcState.sessionId && type !== "session.started") return false;
+    const ev = dcEvent(
+      dcState.sessionId,
+      ++dcState.seq,
+      (/* @__PURE__ */ new Date()).toISOString(),
+      type,
+      payload,
+      extra
+    );
+    if (!ev) return false;
+    const pushed = dcQueuePush(
+      dcState.queue,
+      ev,
+      DC_MAX_QUEUE
+    );
+    dcState.queue = pushed.queue;
+    dcState.dropped += pushed.dropped;
+    companionScheduleFlush(
+      type === "approval.requested" || type === "session.started" || type === "session.ended"
+    );
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+async function companionFlush() {
+  if (dcState.flushing || !dcState.queue.length)
+    return;
+  dcState.flushing = true;
+  const batch = dcState.queue.slice(0, DC_BATCH_MAX);
+  dcState.queue = dcState.queue.slice(batch.length);
+  try {
+    const r = await fetch(DC_INGEST_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ events: batch })
+    });
+    if (r.ok) {
+      dcState.retries = 0;
+    } else if (r.status === 403) {
+      dcState.dropped += batch.length + dcState.queue.length;
+      dcState.queue = [];
+      dcState.cfg.enabled = false;
+      companionSyncSettings();
+      companionRenderSettings();
+    } else {
+      dcState.dropped += batch.length;
+    }
+  } catch (e) {
+    if (dcState.retries < 1 && dcState.cfg.enabled) {
+      dcState.retries++;
+      dcState.queue = batch.concat(dcState.queue).slice(-DC_MAX_QUEUE);
+      companionScheduleFlush(false);
+    } else {
+      dcState.dropped += batch.length;
+    }
+  } finally {
+    dcState.flushing = false;
+    if (dcState.queue.length)
+      companionScheduleFlush(false);
+  }
+}
+function companionHeartbeatStart() {
+  companionHeartbeatStop();
+  dcState.heartbeatTimer = setInterval(() => {
+    companionEmit(
+      "heartbeat",
+      { state: dcState.state }
+    );
+  }, DC_HEARTBEAT_MS);
+}
+function companionHeartbeatStop() {
+  if (dcState.heartbeatTimer)
+    clearInterval(dcState.heartbeatTimer);
+  dcState.heartbeatTimer = null;
+}
+function companionSessionStarted(runId, task) {
+  try {
+    dcState.sessionId = dcCap(runId, 128);
+    dcState.task = dcClean(task, 280);
+    dcState.state = "running";
+    dcState.active = true;
+    dcState.seq = 0;
+    const branchEl = $("gitBranch");
+    dcState.branch = branchEl ? dcClean(branchEl.textContent, 128) : "";
+    dcState.repo = dcClean(
+      typeof primaryRootName === "function" && primaryRootName() || historyScope || "workspace",
+      128
+    );
+    companionEmit("session.started", {
+      repo: dcState.repo,
+      branch: dcState.branch,
+      taskSummary: dcState.task,
+      sharing: {
+        diffs: dcState.cfg.shareDiffs,
+        logs: dcState.cfg.shareLogs
+      }
+    });
+    companionEmit("task.updated", {
+      headline: dcState.task,
+      state: "thinking"
+    });
+    companionHeartbeatStart();
+    fetch("/api/git/status").then((r) => r.json()).then((d) => {
+      if (!d || !d.repo) return;
+      const branch = dcClean(d.branch, 128);
+      if (branch && branch !== dcState.branch && dcState.active && dcState.sessionId === dcCap(runId, 128)) {
+        dcState.branch = branch;
+        companionEmit("session.started", {
+          repo: dcState.repo,
+          branch,
+          taskSummary: dcState.task,
+          sharing: {
+            diffs: dcState.cfg.shareDiffs,
+            logs: dcState.cfg.shareLogs
+          }
+        });
+      }
+    }).catch(() => {
+    });
+  } catch (e) {
+  }
+}
+function companionTaskUpdated(headline, state) {
+  dcState.state = state;
+  companionEmit("task.updated", {
+    headline: dcClean(headline || dcState.task, 280),
+    state
+  });
+}
+function companionToolProposed(act) {
+  companionEmit("tool.proposed", {
+    tool: dcToolName(act),
+    summary: dcToolSummary(act),
+    risk: dcRiskForAction(act)
+  });
+}
+function companionToolExecuted(act, ok, t0, extra) {
+  companionEmit(
+    "tool.executed",
+    {
+      tool: dcToolName(act),
+      summary: dcToolSummary(act),
+      ok: ok === true,
+      durationMs: Math.max(0, Date.now() - (t0 || Date.now()))
+    },
+    extra
+  );
+}
+function companionFileChanged(path, original, staged, kind) {
+  try {
+    if (original === void 0) {
+      companionEmit("file.changed", {
+        path: dcCap(path, 256),
+        additions: 0,
+        deletions: 0,
+        staged: true,
+        kind: kind || "staged",
+        diffUnavailable: true
+      });
+      return;
+    }
+    const diff = dcDiff(original, staged, path);
+    companionEmit(
+      "file.changed",
+      {
+        path: diff.path,
+        additions: diff.additions,
+        deletions: diff.deletions,
+        staged: true,
+        kind: kind || "staged"
+      },
+      dcState.cfg.shareDiffs ? { diff } : null
+    );
+  } catch (e) {
+  }
+}
+function companionApprovalRequested(kind, act, queuedId) {
+  const approvalId = queuedId || "cp-" + dcState.sessionId + "-" + ++dcState.approvalSeq;
+  dcState.state = "waiting";
+  companionEmit(
+    "approval.requested",
+    dcApprovalPayload({
+      approvalId,
+      actionSummary: dcToolSummary(act),
+      exactAction: dcExactAction(kind, act),
+      risk: queuedId ? "high" : dcRiskForAction(act),
+      expiresAt: new Date(Date.now() + DC_APPROVAL_TTL_MS).toISOString(),
+      queued: !!queuedId
+    })
+  );
+  return approvalId;
+}
+function companionApprovalResolved(approvalId, decision) {
+  if (dcState.state === "waiting")
+    dcState.state = "running";
+  companionEmit("approval.resolved", {
+    approvalId: dcCap(approvalId, 128),
+    decision: decision === "approve" ? "approve" : "deny",
+    resolvedBy: "phone"
+  });
+}
+function companionQueueResolved(id, decision) {
+  companionApprovalResolved(id, decision);
+}
+function companionMessage(text) {
+  companionEmit(
+    "agent.message",
+    { text: dcClean(text, DC_MESSAGE_MAX) }
+  );
+}
+function companionResult(kind, text, t0) {
+  const parsed = kind === "test" ? dcParseTestResult(text) : dcParseVerifyResult(text);
+  if (parsed)
+    companionEmit(
+      kind === "test" ? "test.result" : "build.result",
+      parsed,
+      dcState.cfg.shareLogs ? { logLines: dcLogLines(text) } : null
+    );
+  return parsed;
+}
+function companionSessionEnded(outcome, summary) {
+  try {
+    const state = dcOutcomeState(outcome);
+    dcState.state = state;
+    dcState.active = false;
+    companionEmit("task.updated", {
+      headline: dcClean(summary || dcState.task, 280),
+      state
+    });
+    companionEmit("session.ended", {
+      summary: dcClean(summary || "Task " + outcome, 280),
+      outcome: dcCap(outcome, 40),
+      state
+    });
+    companionHeartbeatStop();
+    companionScheduleFlush(true);
+  } catch (e) {
+  }
+}
+async function companionControl(body) {
+  const r = await fetch(DC_CONTROL_PATH, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  if (!r.ok) throw new Error("control " + r.status);
+  return r.json();
+}
+function companionRenderSettings(st) {
+  try {
+    const on = $("setCompanion");
+    if (on) on.checked = dcState.cfg.enabled;
+    const diffs = $("setCompanionDiffs");
+    if (diffs) diffs.checked = dcState.cfg.shareDiffs;
+    const logs = $("setCompanionLogs");
+    if (logs) logs.checked = dcState.cfg.shareLogs;
+    const line = $("setCompanionStatus");
+    if (line && st !== void 0)
+      line.textContent = dcStatusLine(st);
+    const devs = $("setCompanionDevices");
+    if (devs && st && Array.isArray(st.devices))
+      devs.textContent = st.devices.length ? st.devices.map((d) => d.deviceName + " (" + d.deviceId + ")").join(", ") : "No paired devices.";
+  } catch (e) {
+  }
+}
+async function companionRefreshStatus() {
+  try {
+    const r = await fetch(DC_STATUS_PATH);
+    if (!r.ok) throw new Error("status " + r.status);
+    const st = await r.json();
+    dcState.available = true;
+    dcState.cfg = {
+      enabled: st.enabled === true,
+      shareDiffs: st.shareDiffs === true,
+      shareLogs: st.shareLogs === true
+    };
+    companionSyncSettings();
+    companionRenderSettings(st);
+    return st;
+  } catch (e) {
+    dcState.available = false;
+    companionRenderSettings(null);
+    return null;
+  }
+}
+(function companionWireSettings() {
+  const on = $("setCompanion");
+  if (!on) return;
+  companionRenderSettings(void 0);
+  const apply = async (body, cfg) => {
+    try {
+      const st = await companionControl(body);
+      dcState.available = true;
+      dcState.cfg = {
+        enabled: st.enabled === true,
+        shareDiffs: st.shareDiffs === true,
+        shareLogs: st.shareLogs === true
+      };
+      companionSyncSettings();
+      companionRenderSettings(st);
+      if (body.enabled === true && dcState.sessionId && dcState.active) {
+        companionEmit("session.started", {
+          repo: dcState.repo,
+          branch: dcState.branch,
+          taskSummary: dcState.task,
+          sharing: {
+            diffs: dcState.cfg.shareDiffs,
+            logs: dcState.cfg.shareLogs
+          }
+        });
+        companionEmit("task.updated", {
+          headline: dcState.task,
+          state: dcState.state
+        });
+        companionHeartbeatStart();
+      }
+      if (body.enabled === false) {
+        dcState.queue = [];
+        companionHeartbeatStop();
+      }
+    } catch (e) {
+      dcState.available = false;
+      dcState.cfg = cfg;
+      companionSyncSettings();
+      companionRenderSettings(null);
+    }
+  };
+  on.onchange = (e) => {
+    const next = Object.assign(
+      {},
+      dcState.cfg,
+      { enabled: e.target.checked }
+    );
+    apply({ enabled: e.target.checked }, next);
+  };
+  const diffs = $("setCompanionDiffs");
+  if (diffs) diffs.onchange = (e) => {
+    const next = Object.assign(
+      {},
+      dcState.cfg,
+      { shareDiffs: e.target.checked }
+    );
+    apply({ shareDiffs: e.target.checked }, next);
+  };
+  const logs = $("setCompanionLogs");
+  if (logs) logs.onchange = (e) => {
+    const next = Object.assign(
+      {},
+      dcState.cfg,
+      { shareLogs: e.target.checked }
+    );
+    apply({ shareLogs: e.target.checked }, next);
+  };
+  const regen = $("setCompanionRegen");
+  if (regen) regen.onclick = () => apply({ regenerateCode: true }, dcState.cfg);
+  const revoke = $("setCompanionRevoke");
+  if (revoke) revoke.onclick = () => apply({ revokeAll: true }, dcState.cfg);
+  companionRefreshStatus();
+})();
 function agentApproveRunUi(command2) {
   return new Promise((resolve) => {
     const body = addMsg(
@@ -30531,6 +31514,7 @@ async function runAgent(task, opts) {
   agentStop = false;
   agentPause = false;
   agentPillShow("\u{1F916} " + task.slice(0, 60));
+  const ctxB = agentCtxBudget(activeModelCtxTokens());
   const trail = [];
   const agentT0 = Date.now();
   const staged = new Map(Object.entries(opts.staged || {}));
@@ -30640,7 +31624,7 @@ async function runAgent(task, opts) {
   async function batchPart(a) {
     if (a.type === "read") {
       const c = await readForAgent(a.path);
-      return c == null ? "READ failed: " + a.path + " does not exist yet. You may create it with WRITE." : "Content of " + a.path + ":\n```\n" + c.slice(0, 8e3) + "\n```";
+      return c == null ? "READ failed: " + a.path + " does not exist yet. You may create it with WRITE." : "Content of " + a.path + ":\n```\n" + agentCtxCut(c, Math.min(8e3, ctxB.readChars)) + "\n```";
     }
     if (a.type === "search") {
       const d = await postJson(
@@ -30708,7 +31692,10 @@ async function runAgent(task, opts) {
       if (agentStop) return "(explore stopped)";
       let reply = "";
       try {
-        reply = await collectChat(msgs, 1024);
+        reply = await collectChat(
+          fitAgentMessages(msgs, ctxB.promptChars),
+          Math.min(1024, ctxB.maxOutTokens)
+        );
       } catch (e) {
         return "(explore failed: model call error)";
       }
@@ -30727,7 +31714,7 @@ async function runAgent(task, opts) {
       );
       if (batch.length > 1) {
         const out = await runBatch(batch);
-        msgs.push({ role: "user", content: "Batch results:\n" + out.slice(0, 12e3) + "\nContinue or finish with DONE <summary>." });
+        msgs.push({ role: "user", content: "Batch results:\n" + agentCtxCut(out, Math.min(12e3, ctxB.batchChars)) + "\nContinue or finish with DONE <summary>." });
         continue;
       }
       const a = parseAgentActionFull(reply);
@@ -30735,7 +31722,7 @@ async function runAgent(task, opts) {
         return "Explore summary: " + (a.summary || "(no summary given)");
       if (a.type === "read") {
         const c = await readForAgent(a.path);
-        msgs.push({ role: "user", content: c == null ? "READ failed: " + a.path + " does not exist." : "Content of " + a.path + ":\n```\n" + c.slice(0, 8e3) + "\n```" });
+        msgs.push({ role: "user", content: c == null ? "READ failed: " + a.path + " does not exist." : "Content of " + a.path + ":\n```\n" + agentCtxCut(c, Math.min(8e3, ctxB.readChars)) + "\n```" });
       } else if (a.type === "search") {
         const d = await postJson(
           "/api/search",
@@ -30815,7 +31802,7 @@ async function runAgent(task, opts) {
   }
   let mapText = "";
   try {
-    mapText = await getRepoMap();
+    mapText = await getRepoMap(ctxB.mapChars);
   } catch (e) {
   }
   let memText = "";
@@ -30918,7 +31905,7 @@ async function runAgent(task, opts) {
   const stepCap = resumeOf ? resumeOf.rec.budget.stepCap : agentStepCap();
   const stepOffset = resumeOf ? resumeOf.rec.steps.count | 0 : 0;
   const messages = [
-    { role: "system", content: BEHAVIOR.systemPrompt + "\n\n" + AGENT_RULES + (mapText ? "\n\n" + mapText : "") + (memText ? "\n\nProject memory for this task:\n" + memText.slice(0, 8e3) : "") + (opts.plan ? "\n\nApproved plan:\n" + opts.plan : "") + /* Cycle 6 I6: state the run's real budget when
+    { role: "system", content: BEHAVIOR.systemPrompt + "\n\n" + AGENT_RULES + (mapText ? "\n\n" + mapText : "") + (memText ? "\n\nProject memory for this task:\n" + memText.slice(0, ctxB.memChars) : "") + (opts.plan ? "\n\nApproved plan:\n" + opts.plan : "") + /* Cycle 6 I6: state the run's real budget when
        it moves off the built-in default. Mobile
        Cycle 2, M6: on the phone that is the normal
        case (25, not 50), so the model is told. */
@@ -31167,6 +32154,7 @@ async function runAgent(task, opts) {
     if (!sup) return;
     supSync("running");
   }
+  companionSessionStarted(runId, task);
   for (let step = stepOffset + 1; step <= stepCap; step++) {
     if (sup) supSync();
     if (pairRec) await pairSync();
@@ -31184,6 +32172,7 @@ async function runAgent(task, opts) {
     }
     agentPillStep("\u{1F916} step " + step + "/" + stepCap + " \xB7 " + task.slice(0, 40));
     addMsg("SYSTEM", "\u{1F916} step " + step + "/" + stepCap);
+    companionTaskUpdated(task, "thinking");
     if (step > 1 && step % 10 === 1)
       addMsg("SYSTEM", "\u{1F4CA} " + (step - 1) + " steps in, " + Math.round((Date.now() - agentT0) / 1e3) + "s elapsed, " + staged.size + " file(s) staged, " + repairs + " repair round(s) used.");
     let reply = "";
@@ -31195,9 +32184,13 @@ async function runAgent(task, opts) {
           [...deletions],
           todos,
           lastBad
-        )
+        ),
+        ctxB.compactChars
       );
-      reply = await collectChat(compacted, 2048);
+      reply = await collectChat(
+        fitAgentMessages(compacted, ctxB.promptChars),
+        ctxB.maxOutTokens
+      );
     } catch (e) {
       addMsg("SYSTEM", "Agent: model call failed: " + e);
       outcome = "failed";
@@ -31213,8 +32206,12 @@ async function runAgent(task, opts) {
           type: a.type,
           target: a.path || a.query || a.tool || ""
         });
+      for (const a of batch) companionToolProposed(a);
+      const cpBatchT0 = Date.now();
       const out = await runBatch(batch);
-      messages.push({ role: "user", content: "Batch results:\n" + out.slice(0, 16e3) + "\nContinue with the next action (or a batch of read-only actions)." });
+      for (const a of batch)
+        companionToolExecuted(a, true, cpBatchT0);
+      messages.push({ role: "user", content: "Batch results:\n" + agentCtxCut(out, ctxB.batchChars) + "\nContinue with the next action (or a batch of read-only actions)." });
       continue;
     }
     const act = parseAgentActionFull(reply);
@@ -31234,14 +32231,19 @@ async function runAgent(task, opts) {
       outcome = "looping";
       break;
     }
+    const cpT0 = Date.now();
+    companionToolProposed(act);
+    companionTaskUpdated(task, "running");
     if (act.type === "read") {
       const content = await readForAgent(act.path);
       addMsg("SYSTEM", "\u{1F4D6} READ " + act.path);
-      messages.push({ role: "user", content: content == null ? "READ failed: " + act.path + " does not exist yet. You may create it with WRITE." : "Content of " + act.path + ":\n```\n" + content.slice(0, 12e3) + "\n```" });
+      companionToolExecuted(act, content != null, cpT0);
+      messages.push({ role: "user", content: content == null ? "READ failed: " + act.path + " does not exist yet. You may create it with WRITE." : "Content of " + act.path + ":\n```\n" + agentCtxCut(content, ctxB.readChars) + "\n```" });
     } else if (act.type === "search") {
       const d = await postJson("/api/search", { query: act.query });
       const ms = (d.matches || []).slice(0, 20);
       addMsg("SYSTEM", "\u{1F50E} SEARCH " + act.query + " - " + ms.length + " match(es)");
+      companionToolExecuted(act, true, cpT0);
       messages.push({ role: "user", content: "Search results for " + act.query + ":\n" + (ms.length ? ms.map((x) => x.path + ":" + x.line + " " + x.text).join("\n") : "(no matches)") });
     } else if (act.type === "semantic") {
       addMsg("SYSTEM", "\u2726 SEMANTIC " + act.query);
@@ -31249,12 +32251,14 @@ async function runAgent(task, opts) {
         role: "user",
         content: await semanticForAgent(act.query)
       });
+      companionToolExecuted(act, true, cpT0);
     } else if (act.type === "list") {
       const fr = await fetch("/api/files");
       const fd = await fr.json();
       let names = (fd.files || []).filter((x) => x.type === "file").map((x) => x.path);
       if (act.path) names = names.filter((p) => p === act.path || p.startsWith(act.path + "/"));
       addMsg("SYSTEM", "\u{1F5C2} LIST " + (act.path || "(all)") + " - " + names.length + " file(s)");
+      companionToolExecuted(act, true, cpT0);
       messages.push({ role: "user", content: "Files" + (act.path ? " under " + act.path : "") + ":\n" + names.slice(0, 120).join("\n") });
     } else if (act.type === "write") {
       await captureRunOriginal(act.path);
@@ -31262,6 +32266,13 @@ async function runAgent(task, opts) {
       deletions.delete(act.path);
       const note = await agentCheckOne(act.path, act.content);
       snapshot("WRITE " + act.path, step);
+      companionFileChanged(
+        act.path,
+        runOriginals[act.path],
+        act.content,
+        "write"
+      );
+      companionToolExecuted(act, true, cpT0);
       addMsg("SYSTEM", "\u270F\uFE0F WRITE " + act.path + " (staged - not saved)\n" + note);
       messages.push({ role: "user", content: "Staged " + act.path + ". " + staged.size + " file(s) staged. Automatic check: " + note + " Continue." });
     } else if (act.type === "edit") {
@@ -31270,16 +32281,25 @@ async function runAgent(task, opts) {
       const r = applyEditPatch(base, act.oldText, act.newText);
       if (!r.ok) {
         addMsg("SYSTEM", "\u270F\uFE0F EDIT " + act.path + " failed: " + r.error);
+        companionToolExecuted(act, false, cpT0);
         messages.push({ role: "user", content: "EDIT failed for " + act.path + ": " + r.error });
       } else {
         staged.set(act.path, r.content);
         deletions.delete(act.path);
         const note = await agentCheckOne(act.path, r.content);
         snapshot("EDIT " + act.path, step);
+        companionFileChanged(
+          act.path,
+          runOriginals[act.path],
+          r.content,
+          "edit"
+        );
+        companionToolExecuted(act, true, cpT0);
         addMsg("SYSTEM", "\u270F\uFE0F EDIT " + act.path + " (staged - not saved)\n" + note);
         messages.push({ role: "user", content: "Edit staged for " + act.path + ". Automatic check: " + note + " Continue." });
       }
     } else if (act.type === "editbad") {
+      companionToolExecuted(act, false, cpT0);
       messages.push({ role: "user", content: "That EDIT for " + act.path + " had no usable patch. Send EDIT with two fenced blocks (exact old text, then replacement), or one block using <<<<<<< SEARCH / ======= / >>>>>>> REPLACE markers." });
     } else if (act.type === "run") {
       if (policy === "queue") {
@@ -31292,6 +32312,7 @@ async function runAgent(task, opts) {
           }
         );
         if (q.error) {
+          companionToolExecuted(act, false, cpT0);
           messages.push({ role: "user", content: "Queueing that command failed: " + q.error + " Continue without it." });
         } else {
           runApprovals.push({
@@ -31300,6 +32321,7 @@ async function runAgent(task, opts) {
             verdict: "queued"
           });
           addMsg("SYSTEM", "\u{1F4E5} RUN queued for approval (" + q.id + "): " + act.command);
+          companionApprovalRequested("run", act, q.id);
           messages.push({ role: "user", content: "That command went to the Approve queue (" + q.id + ") and has NOT run. The user decides in Tools > Approve queue. Continue without its output, or finish with DONE." });
         }
         continue;
@@ -31309,7 +32331,12 @@ async function runAgent(task, opts) {
       if (!runAllowAll) {
         if (sup) await supApprovalBegin();
         if (pairRec) await pairSync("waiting-approval");
+        const cpRunApproval = companionApprovalRequested("run", act);
         verdict = await agentApproveRunUi(act.command);
+        companionApprovalResolved(
+          cpRunApproval,
+          verdict === "deny" ? "deny" : "approve"
+        );
         if (sup) supApprovalEnd();
         if (pairRec) pairSync("running");
       }
@@ -31325,6 +32352,7 @@ async function runAgent(task, opts) {
       });
       if (verdict === "deny") {
         addMsg("SYSTEM", "\u26D4 RUN denied by you: " + act.command);
+        companionToolExecuted(act, false, cpT0);
         messages.push({ role: "user", content: "The user denied that command. Do not retry it; find another way or finish with DONE." });
       } else {
         const d = await postJson(
@@ -31333,6 +32361,12 @@ async function runAgent(task, opts) {
         );
         const out = ((d.stdout || "") + (d.stderr || "")).slice(-6e3);
         addMsg("SYSTEM", "\u25B6 RUN " + act.command + " - exit " + (d.code != null ? d.code : "?") + "\n" + out.slice(-1200));
+        companionToolExecuted(
+          act,
+          d.code === 0,
+          cpT0,
+          dcState.cfg.shareLogs ? { logLines: dcLogLines(out) } : null
+        );
         messages.push({ role: "user", content: "Command ran: " + act.command + "\nExit code: " + d.code + "\nOutput (tail):\n" + (out || "(no output)") });
       }
     } else if (act.type === "delete") {
@@ -31346,6 +32380,7 @@ async function runAgent(task, opts) {
           }
         );
         if (q.error) {
+          companionToolExecuted(act, false, cpT0);
           messages.push({ role: "user", content: "Queueing that deletion failed: " + q.error + " Continue without it." });
         } else {
           runApprovals.push({
@@ -31354,6 +32389,7 @@ async function runAgent(task, opts) {
             verdict: "queued"
           });
           addMsg("SYSTEM", "\u{1F4E5} DELETE queued for approval (" + q.id + "): " + act.path);
+          companionApprovalRequested("delete", act, q.id);
           messages.push({ role: "user", content: "Deletion of " + act.path + " went to the Approve queue (" + q.id + ") and has NOT happened. The user decides in Tools > Approve queue. Continue." });
         }
         continue;
@@ -31363,16 +32399,25 @@ async function runAgent(task, opts) {
       deletions.add(act.path);
       snapshot("DELETE " + act.path, step);
       addMsg("SYSTEM", "\u{1F5D1} DELETE " + act.path + " (staged - not deleted yet)");
+      companionFileChanged(
+        act.path,
+        runOriginals[act.path],
+        null,
+        "delete"
+      );
+      companionToolExecuted(act, true, cpT0);
       messages.push({ role: "user", content: "Deletion of " + act.path + " staged. It happens only if the user approves it in review. Continue." });
     } else if (act.type === "todo") {
       todos = addAgentTodo(todos, act.text);
       persist();
       renderAgentTodos(todos, checkpoints);
+      companionToolExecuted(act, true, cpT0);
       messages.push({ role: "user", content: "Plan item added. Items now: " + todos.map((t, i) => i + 1 + ". " + t.text).join(" | ") });
     } else if (act.type === "stepdone") {
       todos = completeAgentTodo(todos, act.text);
       persist();
       renderAgentTodos(todos, checkpoints);
+      companionToolExecuted(act, true, cpT0);
       messages.push({
         role: "user",
         content: "Plan item marked done. Continue."
@@ -31384,9 +32429,11 @@ async function runAgent(task, opts) {
       lastBad = notes.filter((n) => n.includes("PROBLEM"));
       if (!notes.length) notes.push("nothing staged to check");
       addMsg("SYSTEM", "\u{1F50D} CHECK\n" + notes.join("\n"));
+      companionToolExecuted(act, !lastBad.length, cpT0);
       messages.push({ role: "user", content: "Check results:\n" + notes.join("\n") + "\nFix any problems with another WRITE or EDIT, or finish with DONE." });
     } else if (act.type === "mcp") {
       if (act.argsError) {
+        companionToolExecuted(act, false, cpT0);
         messages.push({
           role: "user",
           content: await agentToolText(act)
@@ -31399,6 +32446,7 @@ async function runAgent(task, opts) {
           verdict: "disabled"
         });
         addMsg("SYSTEM", "\u26D4 MCP call refused: " + act.server + "." + act.tool + " - " + why);
+        companionToolExecuted(act, false, cpT0);
         messages.push({ role: "user", content: "That MCP call was refused: " + why + " Do not retry it; find another way or finish with DONE." });
       } else if (policy !== "queue" && await mcpRunAllowed(act)) {
         runApprovals.push({
@@ -31407,6 +32455,11 @@ async function runAgent(task, opts) {
           verdict: "allowed"
         });
         const t = await agentToolText(act);
+        companionToolExecuted(
+          act,
+          !t.includes("failed"),
+          cpT0
+        );
         messages.push({
           role: "user",
           content: t + "\nContinue."
@@ -31425,6 +32478,7 @@ async function runAgent(task, opts) {
           }
         );
         if (q.error) {
+          companionToolExecuted(act, false, cpT0);
           messages.push({ role: "user", content: "Queueing that MCP call failed: " + q.error + " Continue without it." });
         } else {
           runApprovals.push({
@@ -31433,12 +32487,18 @@ async function runAgent(task, opts) {
             verdict: "queued"
           });
           addMsg("SYSTEM", "\u{1F4E5} MCP call queued for approval (" + q.id + "): " + act.server + "." + act.tool);
+          companionApprovalRequested("mcp", act, q.id);
           messages.push({ role: "user", content: "That MCP call went to the Approve queue (" + q.id + ") and has NOT run. The user decides in Tools > Approve queue. Continue without its result, or finish with DONE." });
         }
       } else if (!runAllowAll) {
         if (sup) await supApprovalBegin();
         if (pairRec) await pairSync("waiting-approval");
+        const cpMcpApproval = companionApprovalRequested("mcp", act);
         const verdict = await agentApproveRunUi("MCP " + act.server + "." + act.tool + " " + JSON.stringify(act.args || {}).slice(0, 300));
+        companionApprovalResolved(
+          cpMcpApproval,
+          verdict === "deny" ? "deny" : "approve"
+        );
         if (sup) supApprovalEnd();
         if (pairRec) pairSync("running");
         if (verdict === "all") runAllowAll = true;
@@ -31453,9 +32513,15 @@ async function runAgent(task, opts) {
         });
         if (verdict === "deny") {
           addMsg("SYSTEM", "\u26D4 MCP call denied by you: " + act.server + "." + act.tool);
+          companionToolExecuted(act, false, cpT0);
           messages.push({ role: "user", content: "The user denied that MCP call. Do not retry it; find another way or finish with DONE." });
         } else {
           const t = await agentToolText(act);
+          companionToolExecuted(
+            act,
+            !t.includes("failed"),
+            cpT0
+          );
           messages.push({
             role: "user",
             content: t + "\nContinue."
@@ -31468,6 +32534,11 @@ async function runAgent(task, opts) {
           verdict: "auto"
         });
         const t = await agentToolText(act);
+        companionToolExecuted(
+          act,
+          !t.includes("failed"),
+          cpT0
+        );
         messages.push({
           role: "user",
           content: t + "\nContinue."
@@ -31477,10 +32548,13 @@ async function runAgent(task, opts) {
       addMsg("SYSTEM", "\u{1F9ED} EXPLORE " + act.question);
       const t = await runExplore(act.question);
       addMsg("SYSTEM", "\u{1F9ED} " + t.slice(0, 300));
+      companionMessage(t);
+      companionToolExecuted(act, true, cpT0);
       messages.push({ role: "user", content: t + "\nContinue the main task." });
     } else if (act.type === "note") {
       const ok = await noteAppend(act.text);
       addMsg("SYSTEM", "\u{1F5D2} NOTE " + (ok ? "saved to your scratchpad" : "FAILED to save"));
+      companionToolExecuted(act, !!ok, cpT0);
       messages.push({ role: "user", content: ok ? "Note saved. It will be in your briefing on future runs in this workspace. Continue." : "Saving the note failed. Continue without it." });
     } else if ([
       "reverse",
@@ -31491,18 +32565,30 @@ async function runAgent(task, opts) {
     ].includes(act.type)) {
       addMsg("SYSTEM", "\u{1F9F0} " + act.type.toUpperCase() + (act.path ? " " + act.path : "") + (act.tool ? " " + act.tool : "") + (act.what ? " " + act.what : ""));
       const t = await agentToolText(act);
+      const cpRes = act.type === "verify" || act.type === "test" ? companionResult(act.type, t, cpT0) : null;
+      companionToolExecuted(
+        act,
+        cpRes ? cpRes.ok : !t.includes("failed"),
+        cpT0,
+        !cpRes && dcState.cfg.shareLogs ? { logLines: dcLogLines(t) } : null
+      );
       messages.push({ role: "user", content: t + "\nContinue." });
     } else if (act.type === "done") {
       if (await doneGate()) {
         outcome = "done";
         summary = act.summary;
+        companionMessage(summary);
+        companionToolExecuted(act, true, cpT0);
         break;
       }
     } else if (act.type === "ask") {
       addMsg("GHOST", "\u2753 " + act.question);
       outcome = "asked";
+      companionMessage(act.question);
+      companionToolExecuted(act, true, cpT0);
       break;
     } else {
+      companionToolExecuted(act, false, cpT0);
       nudges++;
       if (nudges > 1) {
         addMsg("SYSTEM", "Agent stopped: two replies in a row had no action in them.");
@@ -31552,6 +32638,7 @@ async function runAgent(task, opts) {
     }
   }
   const liveRec = sup ? sup.rec : pairRec && pairRec.rec || null;
+  companionSessionEnded(outcome, summary);
   postRunRecord({
     id: runId,
     mode: "act",
@@ -31679,9 +32766,10 @@ async function runPlan(task) {
   sendBtn.onclick = () => {
     agentStop = true;
   };
+  const ctxB = agentCtxBudget(activeModelCtxTokens());
   let mapText = "";
   try {
-    mapText = await getRepoMap();
+    mapText = await getRepoMap(ctxB.mapChars);
   } catch (e) {
   }
   const messages = [
@@ -31706,7 +32794,10 @@ async function runPlan(task) {
     addMsg("SYSTEM", "\u{1F4DD} planning step " + step + "/" + AGENT_PLAN_MAX_STEPS);
     let reply = "";
     try {
-      reply = await collectChat(messages, 2048);
+      reply = await collectChat(
+        fitAgentMessages(messages, ctxB.promptChars),
+        ctxB.maxOutTokens
+      );
     } catch (e) {
       addMsg("SYSTEM", "Plan: model call failed: " + e);
       outcome = "failed";
@@ -31737,7 +32828,10 @@ async function runPlan(task) {
             c = d.error ? null : d.content;
             readCache.set(a.path, c);
           }
-          parts.push(c == null ? "READ failed: " + a.path + " does not exist." : "Content of " + a.path + ":\n```\n" + c.slice(0, 8e3) + "\n```");
+          parts.push(c == null ? "READ failed: " + a.path + " does not exist." : "Content of " + a.path + ":\n```\n" + agentCtxCut(
+            c,
+            Math.min(8e3, ctxB.readChars)
+          ) + "\n```");
         } else if (a.type === "search") {
           const d = await postJson(
             "/api/search",
@@ -31762,7 +32856,7 @@ async function runPlan(task) {
       }
       agentTodosSave(todos);
       renderAgentTodos(todos, []);
-      messages.push({ role: "user", content: "Batch results:\n" + parts.join("\n\n").slice(0, 16e3) + "\nContinue." });
+      messages.push({ role: "user", content: "Batch results:\n" + agentCtxCut(parts.join("\n\n"), ctxB.batchChars) + "\nContinue." });
       continue;
     }
     const act = parseAgentActionFull(reply);
@@ -31780,7 +32874,7 @@ async function runPlan(task) {
         readCache.set(act.path, content);
       }
       addMsg("SYSTEM", "\u{1F4D6} READ " + act.path);
-      messages.push({ role: "user", content: content == null ? "READ failed: " + act.path + " does not exist." : "Content of " + act.path + ":\n```\n" + content.slice(0, 12e3) + "\n```" });
+      messages.push({ role: "user", content: content == null ? "READ failed: " + act.path + " does not exist." : "Content of " + act.path + ":\n```\n" + agentCtxCut(content, ctxB.readChars) + "\n```" });
     } else if (act.type === "search") {
       const d = await postJson("/api/search", { query: act.query });
       const ms = (d.matches || []).slice(0, 20);
@@ -32066,6 +33160,12 @@ async function openAgentReview(review) {
           );
       }
     } catch (e) {
+    }
+    if (review.onApplied) {
+      try {
+        await review.onApplied(n);
+      } catch (e) {
+      }
     }
     if (ckptPath && appliedChanges.length)
       openRunReview({
@@ -32871,6 +33971,7 @@ async function runFixLoop() {
   }
   agentRunning = true;
   agentStop = false;
+  const ctxB = agentCtxBudget(activeModelCtxTokens());
   const fixT0 = Date.now();
   const sendBtn = $("chatSend");
   const oldSend = sendBtn.onclick;
@@ -32922,7 +34023,10 @@ async function runFixLoop() {
       if (agentStop) break;
       let reply = "";
       try {
-        reply = await collectChat(messages, 2048);
+        reply = await collectChat(
+          fitAgentMessages(messages, ctxB.promptChars),
+          ctxB.maxOutTokens
+        );
       } catch (e) {
         note("Round " + round + ": model call failed: " + e);
         break;
@@ -32931,7 +34035,7 @@ async function runFixLoop() {
       const act = parseAgentAction(reply);
       if (act.type === "read") {
         const content = await readRound(act.path);
-        messages.push({ role: "user", content: content == null ? "READ failed: " + act.path + " does not exist." : "Content of " + act.path + ":\n```\n" + content.slice(0, 12e3) + "\n```" });
+        messages.push({ role: "user", content: content == null ? "READ failed: " + act.path + " does not exist." : "Content of " + act.path + ":\n```\n" + agentCtxCut(content, ctxB.readChars) + "\n```" });
       } else if (act.type === "write") {
         if (!roundStart.has(act.path)) {
           const cur = await readRound(act.path);
@@ -45169,6 +46273,772 @@ async function createFromTemplate(t) {
   addMsg("SYSTEM", "\u{1F4C1} Created " + name + " from the " + t.label + " template. Its starter prompt is in the chat box - edit it or just press Send.");
 }
 $("toolTemplates").onclick = openTemplates;
+var AB_FILE_CAP = 12;
+var AB_MODULE_CAP = 4e3;
+var AB_PROMPT_CAP = 3300;
+var AB_REPAIR_CAP = 3;
+var AB_SPEC_PATH = ".ghostide/app-spec.json";
+var AB_STATE_PATH = ".ghostide/app-build.json";
+function abCut(s, cap) {
+  const str = String(s == null ? "" : s);
+  return str.length <= cap ? str : str.slice(0, cap);
+}
+function abHash(str) {
+  let h = 5381;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++)
+    h = (h << 5) + h + s.charCodeAt(i) >>> 0;
+  return ("0000000" + h.toString(16)).slice(-8);
+}
+function abStable(v) {
+  if (Array.isArray(v))
+    return "[" + v.map(abStable).join(",") + "]";
+  if (v && typeof v === "object")
+    return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + abStable(v[k])).join(",") + "}";
+  return JSON.stringify(v);
+}
+function abSpecHash(spec) {
+  return abHash(abStable(spec));
+}
+function abSafePath(p) {
+  if (typeof p !== "string" || !p || p.length > 120)
+    return false;
+  if (p.startsWith("/") || p.includes("\\") || /^[a-zA-Z]:/.test(p)) return false;
+  if (!/^[A-Za-z0-9._/-]+$/.test(p)) return false;
+  const parts = p.split("/");
+  if (parts.some((x) => !x || x === "." || x === ".."))
+    return false;
+  return /\.[A-Za-z0-9]+$/.test(p);
+}
+function abTopoOrder(files) {
+  const byPath = /* @__PURE__ */ new Map();
+  for (const f of files || []) byPath.set(f.path, f);
+  const done = /* @__PURE__ */ new Set(), order = [];
+  let progress = true;
+  while (order.length < byPath.size && progress) {
+    progress = false;
+    for (const f of files || []) {
+      if (done.has(f.path)) continue;
+      const deps = (f.dependsOn || []).filter((d) => byPath.has(d));
+      if (deps.every((d) => done.has(d))) {
+        done.add(f.path);
+        order.push(f);
+        progress = true;
+      }
+    }
+  }
+  return order.length === byPath.size ? order : null;
+}
+function abValidateSpec(spec, opts) {
+  const o = opts || {};
+  const templates = o.templates || ["pwa-starter"];
+  const cap = o.fileCap || AB_FILE_CAP;
+  const errors = [];
+  const bad = (m) => errors.push(m);
+  if (!spec || typeof spec !== "object")
+    return { ok: false, errors: ["spec is not an object"] };
+  if (spec.kind !== "ghostide-app-spec")
+    bad("kind must be ghostide-app-spec");
+  if (spec.version !== 1) bad("version must be 1");
+  if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(spec.name || ""))
+    bad("name must be lowercase letters, numbers, dashes");
+  if (!templates.includes(spec.template))
+    bad("template must be one of: " + templates.join(", "));
+  if (!spec.summary || String(spec.summary).length < 10)
+    bad("summary is missing or too short");
+  if (!Array.isArray(spec.screens) || spec.screens.length < 1 || spec.screens.length > 6)
+    bad("screens must list 1-6 screens");
+  else for (const s of spec.screens)
+    if (!s || !s.id || !s.title || !s.purpose)
+      bad("every screen needs id, title, purpose");
+  if (!Array.isArray(spec.dataModel))
+    bad("dataModel must be a list (possibly empty)");
+  else for (const d of spec.dataModel)
+    if (!d || !d.name || !Array.isArray(d.fields) || !d.storage)
+      bad("every data model needs name, fields, storage");
+  if (!Array.isArray(spec.files) || spec.files.length < 1)
+    bad("files must list at least one file");
+  else {
+    if (spec.files.length > cap)
+      bad("files exceeds the " + cap + "-file cap (" + spec.files.length + " declared) - split the app, not the cap");
+    const seen = /* @__PURE__ */ new Set();
+    for (const f of spec.files) {
+      if (!f || !abSafePath(f.path)) {
+        bad("unsafe or invalid file path: " + (f && f.path));
+        continue;
+      }
+      if (seen.has(f.path))
+        bad("duplicate file path: " + f.path);
+      seen.add(f.path);
+      if (!f.role || String(f.role).length < 3)
+        bad(f.path + ": role is missing");
+      if (!f.contract || String(f.contract).length < 10)
+        bad(f.path + ": contract is missing or too short - state exactly what it exports/provides");
+      else if ((String(f.contract).match(/[A-Za-z_$][\w$]*\s*\(/g) || []).length > 6)
+        bad(f.path + ": contract implies more than 6 functions - split this file into two modules");
+      if (!f.acceptance || String(f.acceptance).length < 5)
+        bad(f.path + ": acceptance check is missing");
+      if (!Array.isArray(f.dependsOn))
+        bad(f.path + ": dependsOn must be a list");
+    }
+    for (const f of spec.files) {
+      if (!f || !Array.isArray(f.dependsOn)) continue;
+      for (const d of f.dependsOn) {
+        if (d === f.path)
+          bad(f.path + ": depends on itself");
+        else if (!seen.has(d))
+          bad(f.path + ": dependsOn names undeclared file " + d);
+      }
+    }
+    if (!errors.length && !abTopoOrder(spec.files))
+      bad("dependency graph has a cycle");
+  }
+  if (!Array.isArray(spec.acceptance) || !spec.acceptance.length)
+    bad("acceptance must list at least one whole-app check");
+  return { ok: errors.length === 0, errors };
+}
+function abExtractFence(reply) {
+  const text = String(reply || "");
+  const open = text.match(/```[A-Za-z0-9_-]*\n/);
+  if (!open) {
+    const raw = text.trim();
+    return {
+      content: raw ? raw + "\n" : "",
+      closed: !!raw,
+      fenced: false
+    };
+  }
+  const rest = text.slice(open.index + open[0].length);
+  const close = rest.indexOf("\n```");
+  if (close < 0)
+    return { content: rest, closed: false, fenced: true };
+  let content = rest.slice(0, close + 1);
+  if (!content.endsWith("\n")) content += "\n";
+  return { content, closed: true, fenced: true };
+}
+function abExtractJson(reply) {
+  const text = String(reply || "");
+  const fenced = abExtractFence(text);
+  const candidates = [fenced.content, text];
+  const a = text.indexOf("{"), b = text.lastIndexOf("}");
+  if (a >= 0 && b > a) candidates.push(text.slice(a, b + 1));
+  for (const c of candidates) {
+    try {
+      return JSON.parse(c);
+    } catch (e) {
+    }
+  }
+  return null;
+}
+var AB_RULES = "You are Ghost App Builder. Reply with exactly ONE fenced code block containing the complete file, and nothing else - no explanation before or after. The file must be at most 3500 characters, work offline, use no external libraries, fonts, or CDN links, and provide exactly what its contract states - no more, no less. Plain, robust code over clever code.";
+function abBlueprintMessages(idea) {
+  const system = 'You are Ghost App Builder. Turn an app idea into a blueprint JSON for a small offline PWA. Reply with exactly ONE fenced json block, nothing else. Shape: {"kind":"ghostide-app-spec","version":1,"name":"kebab-case-name","template":"pwa-starter","summary":"one sentence","screens":[{"id":"main","title":"Main","purpose":"..."}],"dataModel":[{"name":"Item","fields":[{"name":"id","type":"string"}],"storage":"localStorage key items.v1"}],"files":[{"path":"index.html","role":"page shell","contract":"provides #app-list and loads js/app.js as a module","dependsOn":[],"acceptance":"every id JS queries exists here"}],"acceptance":["index.html loads the app module"]}. Rules: at most ' + AB_FILE_CAP + " files; every file small enough to write in one reply (under 3500 characters); split logic into modules (data layer, rendering, wiring); index.html, style.css and js/app.js are required; do not declare manifest.json or sw.js (the template provides them); dependsOn names only declared files and must be acyclic; contracts state exact exports and DOM ids; offline only, localStorage for data, no external resources.";
+  return [
+    { role: "system", content: system },
+    { role: "user", content: "APPBUILD BLUEPRINT\nApp idea: " + abCut(idea, 600) }
+  ];
+}
+function abBlueprintRepairMessages(idea, raw, errors) {
+  return [
+    { role: "system", content: "You are Ghost App Builder. Fix the blueprint JSON so every listed problem is resolved. Reply with exactly ONE fenced json block, nothing else." },
+    { role: "user", content: "APPBUILD BLUEPRINT REPAIR\nApp idea: " + abCut(idea, 400) + "\nProblems:\n- " + errors.join("\n- ") + "\nYour previous blueprint:\n" + abCut(raw, 3500) }
+  ];
+}
+function abFileMessages(spec, file) {
+  const byPath = new Map((spec.files || []).map((f) => [f.path, f]));
+  const depContracts = (file.dependsOn || []).map((d) => byPath.get(d)).filter(Boolean).map((d) => d.path + ": " + d.contract).join("\n");
+  const dependents = (spec.files || []).filter((f) => (f.dependsOn || []).includes(file.path)).map((f) => f.path + " expects: " + f.contract).join("\n");
+  const data = (spec.dataModel || []).filter((d) => (file.contract + " " + file.role).includes(d.name) || (spec.dataModel || []).length <= 2).map((d) => d.name + " {" + (d.fields || []).map((x) => x.name + ": " + x.type).join(", ") + "} stored in " + d.storage).join("\n");
+  const entry = "App: " + spec.name + " - " + abCut(spec.summary, 200) + "\nFile: " + file.path + "\nRole: " + abCut(file.role, 150) + "\nContract: " + abCut(file.contract, 350) + "\nAcceptance: " + abCut(file.acceptance, 200);
+  let user = "APPBUILD FILE " + file.path + "\n" + [
+    entry,
+    depContracts ? "Dependency contracts (already written, signatures only):\n" + abCut(depContracts, 750) : "",
+    data ? "Data model:\n" + abCut(data, 450) : "",
+    dependents ? "Files that will use this one:\n" + abCut(dependents, 350) : ""
+  ].filter(Boolean).join("\n");
+  const room = AB_PROMPT_CAP - AB_RULES.length;
+  if (user.length > room) user = abCut(user, room);
+  return [
+    { role: "system", content: AB_RULES },
+    { role: "user", content: user }
+  ];
+}
+function abRepairMessages(spec, file, content, error) {
+  return [
+    { role: "system", content: AB_RULES },
+    { role: "user", content: "APPBUILD REPAIR " + file.path + "\nApp: " + spec.name + "\nContract: " + abCut(file.contract, 350) + "\nThis file failed its check: " + abCut(error, 300) + "\nFix only what the check names. Reply with the complete corrected file in one fenced block.\n```\n" + abCut(content, AB_MODULE_CAP) + "```" }
+  ];
+}
+function abContinuationMessages(spec, file, tail) {
+  return [
+    { role: "system", content: AB_RULES },
+    { role: "user", content: "APPBUILD CONTINUE " + file.path + "\nContract: " + abCut(file.contract, 300) + "\nThe file was cut off. It ends with exactly:\n```\n" + abCut(tail, 500) + "```\nReply with one fenced block containing ONLY the continuation from that exact point, completing the file. Do not repeat any of the tail." }
+  ];
+}
+function abRenderBlueprint(spec) {
+  const lines = [
+    "\u{1F3D7} App blueprint: " + spec.name,
+    spec.summary,
+    "",
+    "Screens: " + (spec.screens || []).map((s) => s.title + " (" + s.purpose + ")").join("; ")
+  ];
+  if ((spec.dataModel || []).length)
+    lines.push("Data: " + spec.dataModel.map((d) => d.name + " in " + d.storage).join("; "));
+  lines.push("", "Files (" + spec.files.length + ", generated one at a time, staged for your review - nothing applied until you approve the whole app):");
+  for (const f of abTopoOrder(spec.files) || spec.files)
+    lines.push("- " + f.path + " \u2014 " + f.role + "\n  contract: " + f.contract + ((f.dependsOn || []).length ? "\n  depends on: " + f.dependsOn.join(", ") : ""));
+  lines.push("", "Acceptance: " + (spec.acceptance || []).join("; "));
+  return lines.join("\n");
+}
+function abResolveRef(fromPath, ref) {
+  const clean = String(ref || "").split("#")[0].split("?")[0];
+  if (!clean) return "";
+  const dir = fromPath.includes("/") ? fromPath.slice(0, fromPath.lastIndexOf("/")) : "";
+  const parts = (dir ? dir.split("/") : []).concat(clean.split("/"));
+  const out = [];
+  for (const p of parts) {
+    if (!p || p === ".") continue;
+    if (p === "..") out.pop();
+    else out.push(p);
+  }
+  return out.join("/");
+}
+function abSmokeCheck(files, spec) {
+  const problems = [];
+  const has = (p) => Object.prototype.hasOwnProperty.call(files, p);
+  if (!has("index.html"))
+    problems.push({
+      file: "index.html",
+      message: "index.html is missing"
+    });
+  const ids = /* @__PURE__ */ new Set();
+  for (const [p, c] of Object.entries(files))
+    if (/\.html?$/i.test(p))
+      for (const m of String(c).matchAll(/\bid\s*=\s*"([^"]+)"/g))
+        ids.add(m[1]);
+  const external = /^(https?:)?\/\/|^data:|^mailto:|^tel:|^#|^\{\{/;
+  for (const [p, c] of Object.entries(files)) {
+    const text = String(c);
+    const refs = [];
+    if (/\.html?$/i.test(p))
+      for (const m of text.matchAll(/\b(?:src|href)\s*=\s*"([^"]+)"/g))
+        refs.push(m[1]);
+    if (/\.(m?js)$/i.test(p)) {
+      for (const m of text.matchAll(
+        /\bfrom\s+"([^"]+)"|\bimport\s+"([^"]+)"/g
+      ))
+        refs.push(m[1] || m[2]);
+      for (const m of text.matchAll(
+        /getElementById\(\s*"([^"]+)"\s*\)/g
+      ))
+        if (ids.size && !ids.has(m[1]))
+          problems.push({
+            file: p,
+            message: "queries DOM id #" + m[1] + " which no HTML file provides"
+          });
+      for (const m of text.matchAll(
+        /querySelector(?:All)?\(\s*"#([A-Za-z][\w-]*)"/g
+      ))
+        if (ids.size && !ids.has(m[1]))
+          problems.push({
+            file: p,
+            message: "queries DOM id #" + m[1] + " which no HTML file provides"
+          });
+    }
+    if (/\.css$/i.test(p))
+      for (const m of text.matchAll(/url\(\s*"?([^")]+)"?\s*\)/g))
+        refs.push(m[1]);
+    for (const ref of refs) {
+      if (!ref || external.test(ref)) continue;
+      const target = abResolveRef(p, ref);
+      if (target && !has(target))
+        problems.push({
+          file: p,
+          message: "references " + ref + " which does not exist in the app"
+        });
+    }
+  }
+  if (has("manifest.json")) {
+    try {
+      const man = JSON.parse(files["manifest.json"]);
+      if (!man.name && !man.short_name)
+        problems.push({
+          file: "manifest.json",
+          message: "manifest names no app"
+        });
+      for (const icon of man.icons || [])
+        if (icon && icon.src && !external.test(icon.src) && !has(abResolveRef("manifest.json", icon.src)))
+          problems.push({
+            file: "manifest.json",
+            message: "manifest icon " + icon.src + " does not exist"
+          });
+    } catch (e) {
+      problems.push({
+        file: "manifest.json",
+        message: "manifest.json does not parse"
+      });
+    }
+  }
+  return problems;
+}
+function abNewState(spec) {
+  const files = {};
+  for (const f of spec.files)
+    files[f.path] = { status: "pending", repairs: 0 };
+  return {
+    kind: "ghostide-app-build",
+    version: 1,
+    specHash: abSpecHash(spec),
+    name: spec.name,
+    template: spec.template,
+    status: "awaiting-approval",
+    approved: false,
+    scaffoldDone: false,
+    scaffold: {},
+    staged: {},
+    files,
+    smokeRepairs: 0
+  };
+}
+async function abBlueprint(deps, idea) {
+  const templates = deps.templates || ["pwa-starter"];
+  let raw = await deps.generate(
+    abBlueprintMessages(idea)
+  );
+  let spec = abExtractJson(raw);
+  let v = abValidateSpec(spec, { templates });
+  if (v.ok) return { ok: true, spec, calls: 1 };
+  raw = await deps.generate(abBlueprintRepairMessages(
+    idea,
+    raw,
+    v.errors
+  ));
+  spec = abExtractJson(raw);
+  v = abValidateSpec(spec, { templates });
+  if (v.ok) return { ok: true, spec, calls: 2 };
+  return { ok: false, spec, errors: v.errors, calls: 2 };
+}
+async function abGenerateFile(deps, spec, file, messages) {
+  let reply = await deps.generate(messages);
+  let got = abExtractFence(reply);
+  let content = got.content;
+  let cont = 0;
+  while (!got.closed && cont < 2) {
+    cont++;
+    reply = await deps.generate(
+      abContinuationMessages(
+        spec,
+        file,
+        content.slice(-500)
+      )
+    );
+    got = abExtractFence(reply);
+    content += got.content;
+  }
+  return content;
+}
+async function abBuild(deps) {
+  const spec = deps.spec;
+  const log = deps.log || (() => {
+  });
+  const persist = deps.persist || (async () => {
+  });
+  const repairCap = deps.repairCap == null ? AB_REPAIR_CAP : deps.repairCap;
+  const v = abValidateSpec(
+    spec,
+    { templates: deps.templates || ["pwa-starter"] }
+  );
+  if (!v.ok)
+    return { status: "invalid", errors: v.errors };
+  let state = deps.state || abNewState(spec);
+  if (state.specHash !== abSpecHash(spec))
+    return {
+      status: "refused",
+      state,
+      error: "saved build state belongs to a different blueprint (hash mismatch) - resume refused, nothing regenerated"
+    };
+  if (!state.approved) {
+    state.status = "awaiting-approval";
+    await persist(state);
+    const yes = await deps.approve(spec);
+    if (!yes) {
+      state.status = "rejected";
+      await persist(state);
+      return { status: "rejected", state };
+    }
+    state.approved = true;
+  }
+  if (!state.scaffoldDone) {
+    state.status = "scaffolding";
+    await persist(state);
+    const sc = await deps.scaffold(spec);
+    if (!sc || sc.error) {
+      state.status = "failed";
+      await persist(state);
+      return {
+        status: "failed",
+        state,
+        error: sc && sc.error || "scaffold failed"
+      };
+    }
+    state.scaffold = sc.files || {};
+    for (const [p, c] of Object.entries(state.scaffold))
+      if (!(p in state.staged)) state.staged[p] = c;
+    state.scaffoldDone = true;
+    await persist(state);
+    log("\u{1F3D7} Scaffold staged from " + spec.template + " (" + Object.keys(state.scaffold).length + " template file(s), zero model calls).");
+  }
+  const order = abTopoOrder(spec.files);
+  for (const file of order) {
+    const rec = state.files[file.path] || (state.files[file.path] = { status: "pending", repairs: 0 });
+    if ((rec.status === "staged" || rec.status === "applied") && typeof state.staged[file.path] === "string")
+      continue;
+    state.status = "generating";
+    rec.status = "generating";
+    await persist(state);
+    log("\u{1F3D7} Generating " + file.path + " (" + (order.indexOf(file) + 1) + "/" + order.length + ")\u2026");
+    let content = await abGenerateFile(
+      deps,
+      spec,
+      file,
+      abFileMessages(spec, file)
+    );
+    let problem = "";
+    for (; ; ) {
+      if (!content.trim())
+        problem = "the model returned an empty file";
+      else if (content.length > AB_MODULE_CAP)
+        problem = "file is " + content.length + " chars, over the " + AB_MODULE_CAP + "-char module cap - shorten it";
+      else {
+        const chk = await deps.check(file.path, content);
+        problem = chk && chk.ok === false ? chk.message || "check failed" : "";
+      }
+      if (!problem) break;
+      if (rec.repairs >= repairCap) {
+        rec.status = "failed";
+        state.status = "paused";
+        await persist(state);
+        return {
+          status: "failed",
+          state,
+          file: file.path,
+          error: problem,
+          staged: state.staged
+        };
+      }
+      rec.repairs++;
+      log("\u{1F6E0} " + file.path + " failed its check (" + problem + ") - repair " + rec.repairs + "/" + repairCap + ".");
+      content = await abGenerateFile(
+        deps,
+        spec,
+        file,
+        abRepairMessages(spec, file, content, problem)
+      );
+      await persist(state);
+    }
+    state.staged[file.path] = content;
+    rec.status = "staged";
+    await persist(state);
+  }
+  let problems = abSmokeCheck(state.staged, spec);
+  while (problems.length && state.smokeRepairs < AB_REPAIR_CAP) {
+    const target = problems.find((p) => spec.files.some((f) => f.path === p.file));
+    if (!target) break;
+    const file = spec.files.find((f) => f.path === target.file);
+    state.smokeRepairs++;
+    log("\u{1F50D} Smoke check: " + target.file + " " + target.message + " - targeted repair " + state.smokeRepairs + "/" + AB_REPAIR_CAP + ".");
+    const content = await abGenerateFile(
+      deps,
+      spec,
+      file,
+      abRepairMessages(
+        spec,
+        file,
+        state.staged[file.path] || "",
+        "smoke check: " + target.message
+      )
+    );
+    const chk = await deps.check(file.path, content);
+    if (chk && chk.ok === false) break;
+    state.staged[file.path] = content;
+    await persist(state);
+    problems = abSmokeCheck(state.staged, spec);
+  }
+  state.status = problems.length ? "smoke-failed" : "reviewing";
+  await persist(state);
+  return {
+    status: state.status,
+    state,
+    staged: state.staged,
+    problems
+  };
+}
+if (typeof window !== "undefined")
+  window.__ghostAppBuild = {
+    AB_FILE_CAP,
+    AB_MODULE_CAP,
+    AB_PROMPT_CAP,
+    AB_SPEC_PATH,
+    AB_STATE_PATH,
+    abValidateSpec,
+    abTopoOrder,
+    abExtractFence,
+    abExtractJson,
+    abFileMessages,
+    abRenderBlueprint,
+    abSmokeCheck,
+    abNewState,
+    abSpecHash,
+    abBlueprint,
+    abBuild
+  };
+var abRunning = false;
+async function abReadJson(path) {
+  try {
+    const r = await fetch("/api/file?path=" + encodeURIComponent(path));
+    const d = await r.json();
+    if (d.error || !d.content) return null;
+    return JSON.parse(d.content);
+  } catch (e) {
+    return null;
+  }
+}
+async function abWriteJson(path, obj) {
+  const d = await postJson(
+    "/api/file",
+    { path, content: JSON.stringify(obj, null, 2) }
+  );
+  return !d.error;
+}
+function abDeps() {
+  const ctxB = agentCtxBudget(activeModelCtxTokens());
+  return {
+    templates: TEMPLATES.map((t) => t.id),
+    generate: (messages) => collectChat(
+      fitAgentMessages(messages, ctxB.promptChars),
+      ctxB.maxOutTokens
+    ),
+    check: async (path, content) => {
+      try {
+        const d = await postJson(
+          "/api/check-content",
+          { path, content }
+        );
+        if (d.ok === false)
+          return { ok: false, message: (d.message || "") + (d.line ? " (line " + d.line + ")" : "") };
+        return { ok: true };
+      } catch (e) {
+        return { ok: true };
+      }
+    },
+    scaffold: async (spec) => {
+      const clash = await tgCheckTarget(spec.name);
+      if (clash) return { error: clash };
+      const t = TEMPLATES.find((x) => x.id === spec.template);
+      if (!t)
+        return { error: "template not bundled: " + spec.template };
+      const entry = tgEntryFromLegacy(t);
+      const contents = {};
+      for (const [p, c] of t.files) contents[p] = c;
+      const vars = tgVarsFor(
+        spec.name,
+        (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)
+      );
+      const plan = tgScaffoldPlan(entry, contents, vars);
+      if (!plan.ok) return { error: plan.error };
+      const files = {};
+      for (const f of plan.files) files[f.path] = f.content;
+      return { files };
+    },
+    persist: (state) => abWriteJson(AB_STATE_PATH, state),
+    log: (m) => addMsg("SYSTEM", m)
+  };
+}
+async function abRunBuild(spec, state) {
+  if (abRunning || agentRunning) {
+    addMsg("SYSTEM", "A build or agent task is already running.");
+    return;
+  }
+  abRunning = true;
+  agentRunning = true;
+  agentPillShow("\u{1F3D7} Building " + spec.name);
+  let result = null;
+  try {
+    result = await abBuild(Object.assign(abDeps(), {
+      spec,
+      state,
+      approve: async () => true
+    }));
+  } catch (e) {
+    addMsg("SYSTEM", "\u{1F3D7} Build stopped: " + e + " State is saved - reopen Build an app to resume.");
+  }
+  abRunning = false;
+  agentRunning = false;
+  agentPillHide();
+  if (!result) return;
+  if (result.status === "failed") {
+    const body = addMsg("SYSTEM", "\u{1F3D7} Build paused at " + (result.file || "scaffold") + ": " + (result.error || "unknown error") + "\nFinished files are staged and saved. Resume retries only the unfinished files.");
+    const row = document.createElement("div");
+    row.className = "optRow";
+    const btn = document.createElement("button");
+    btn.textContent = "\u25B6 Resume building " + spec.name;
+    btn.onclick = () => {
+      row.remove();
+      abRunBuild(spec, result.state);
+    };
+    row.appendChild(btn);
+    body.appendChild(row);
+    return;
+  }
+  if (result.status !== "reviewing" && result.status !== "smoke-failed") {
+    addMsg("SYSTEM", "\u{1F3D7} Build ended: " + result.status + (result.error ? " - " + result.error : ""));
+    return;
+  }
+  if (result.problems && result.problems.length)
+    addMsg("SYSTEM", "\u{1F50D} Smoke checks still flag " + result.problems.length + " problem(s): " + result.problems.map((p) => p.file + " " + p.message).join("; ") + ". The app is staged for review anyway - nothing is applied until you approve it.");
+  else
+    addMsg("SYSTEM", "\u{1F3D7} " + spec.name + " built and smoke-checked. Review every file, then apply.");
+  const staged = /* @__PURE__ */ new Map();
+  for (const [p, c] of Object.entries(result.staged))
+    staged.set(spec.name + "/" + p, c);
+  openAgentReview({
+    staged,
+    deletions: /* @__PURE__ */ new Set(),
+    checkpoints: [],
+    todos: [],
+    task: "App Builder: " + spec.name,
+    onApplied: async () => {
+      result.state.status = "done";
+      for (const k of Object.keys(result.state.files))
+        result.state.files[k].status = "applied";
+      await abWriteJson(AB_STATE_PATH, result.state);
+      const entry = spec.name + "/index.html";
+      try {
+        const r = await postJson(
+          "/api/preview/start",
+          { entry, share: false }
+        );
+        if (r.error) throw new Error(r.error);
+        const body = addMsg("SYSTEM", "\u25B6 Preview serving " + entry + " with live reload.");
+        const row = document.createElement("div");
+        row.className = "optRow";
+        const btn = document.createElement("button");
+        btn.textContent = "Open web preview";
+        btn.onclick = () => openWebPreview();
+        row.appendChild(btn);
+        body.appendChild(row);
+      } catch (e) {
+        addMsg("SYSTEM", "Preview did not start (" + e + ") - open Tools -> Web preview and use entry " + entry + ".");
+      }
+      await openFile(entry);
+    }
+  });
+}
+async function abStartFromIdea(idea) {
+  if (abRunning || agentRunning) {
+    addMsg("SYSTEM", "A build or agent task is already running.");
+    return;
+  }
+  abRunning = true;
+  agentRunning = true;
+  agentPillShow("\u{1F3D7} Blueprint\u2026");
+  addMsg("YOU", "\u{1F3D7} Build an app: " + idea);
+  let bp = null;
+  try {
+    bp = await abBlueprint(abDeps(), idea);
+  } catch (e) {
+    addMsg("SYSTEM", "\u{1F3D7} Blueprint failed: " + e);
+  }
+  abRunning = false;
+  agentRunning = false;
+  agentPillHide();
+  if (!bp) return;
+  if (!bp.ok) {
+    addMsg("SYSTEM", "\u{1F3D7} The model could not produce a valid blueprint after one repair round:\n- " + (bp.errors || []).join("\n- ") + "\nNothing was scaffolded or generated. Try a simpler or more specific idea.");
+    return;
+  }
+  const spec = bp.spec;
+  await abWriteJson(AB_SPEC_PATH, spec);
+  const state = abNewState(spec);
+  await abWriteJson(AB_STATE_PATH, state);
+  const body = addMsg(
+    "GHOST",
+    abRenderBlueprint(spec) + "\n\nSaved as " + AB_SPEC_PATH + " - you can open and edit it; approving re-reads the file, so your edits are what gets built (validated again before anything generates)."
+  );
+  const row = document.createElement("div");
+  row.className = "optRow";
+  const go = document.createElement("button");
+  go.textContent = "\u{1F3D7} Approve blueprint - build it";
+  go.onclick = async () => {
+    row.remove();
+    const edited = await abReadJson(AB_SPEC_PATH);
+    const effective = edited || spec;
+    const v = abValidateSpec(
+      effective,
+      { templates: TEMPLATES.map((t) => t.id) }
+    );
+    if (!v.ok) {
+      addMsg("SYSTEM", "\u{1F3D7} Edited blueprint is invalid:\n- " + v.errors.join("\n- ") + "\nNothing was generated.");
+      return;
+    }
+    const st = abNewState(effective);
+    st.approved = true;
+    await abWriteJson(AB_SPEC_PATH, effective);
+    await abWriteJson(AB_STATE_PATH, st);
+    abRunBuild(effective, st);
+  };
+  const no = document.createElement("button");
+  no.textContent = "Discard blueprint";
+  no.onclick = () => {
+    row.remove();
+    addMsg("SYSTEM", "Blueprint discarded. Nothing was scaffolded or generated.");
+  };
+  row.appendChild(go);
+  row.appendChild(no);
+  body.appendChild(row);
+}
+async function openAppBuilder() {
+  if (sshRefuse()) return;
+  hideTools();
+  $("todoTitle").textContent = "\u{1F3D7} Build an app (AI)";
+  const box = $("todoResults");
+  box.textContent = "";
+  $("todoPanel").classList.remove("hidden");
+  box.appendChild(tgRow("Describe an app in one line. Ghost drafts a blueprint for your approval, scaffolds a PWA, generates each file with the on-device model, smoke-checks it, and stages everything for one whole-app review. Offline; data stays on this device."));
+  const state = await abReadJson(AB_STATE_PATH);
+  const spec = await abReadJson(AB_SPEC_PATH);
+  if (state && spec && state.status !== "done" && state.status !== "rejected") {
+    const doneCount = Object.values(state.files || {}).filter((f) => f.status === "staged" || f.status === "applied").length;
+    const total = Object.keys(state.files || {}).length;
+    box.appendChild(tgRow("Saved build: " + state.name + " (" + doneCount + "/" + total + " files, " + state.status + ")."));
+    const resume = document.createElement("button");
+    resume.type = "button";
+    resume.textContent = "\u25B6 Resume building " + state.name;
+    resume.onclick = () => {
+      $("todoPanel").classList.add("hidden");
+      if (state.approved) abRunBuild(spec, state);
+      else abStartFromIdea(spec.summary || state.name);
+    };
+    box.appendChild(resume);
+  }
+  const input = document.createElement("input");
+  input.type = "text";
+  input.placeholder = "e.g. habit tracker with daily check-ins";
+  input.setAttribute("aria-label", "App idea");
+  input.style.width = "100%";
+  box.appendChild(input);
+  const go = document.createElement("button");
+  go.type = "button";
+  go.textContent = "Draft blueprint";
+  go.onclick = () => {
+    const idea = input.value.trim();
+    if (!idea) return;
+    $("todoPanel").classList.add("hidden");
+    abStartFromIdea(idea);
+  };
+  box.appendChild(go);
+}
+$("toolAppBuilder").onclick = openAppBuilder;
 loadFiles();
 refreshWsLabel();
 discoverPlugins();
