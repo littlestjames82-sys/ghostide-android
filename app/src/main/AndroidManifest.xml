@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="272"
-    android:versionName="3.73.0"
+    android:versionCode="273"
+    android:versionName="3.74.0"
     package="com.ghostide.app">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -107,14 +107,6 @@
             android:name=".DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-
-        <!-- Phase 2 :ai_local: model process, bound-only,
-             never started, no FGS. Only bound when the
-             aiLocalProcess pref is on (default off). -->
-        <service
-            android:name=".AiService"
-            android:exported="false"
-            android:process=":ai_local" />
 
         <service
             android:name=".RunService"
