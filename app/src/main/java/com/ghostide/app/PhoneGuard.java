@@ -30,7 +30,8 @@ public final class PhoneGuard {
         guards speak up about. Smaller models load
         without interruption. */
     public static boolean isLargeModel(Models.Variant v) {
-        return v != null && "7b".equals(v.id);
+        return v != null && ("7b".equals(v.id)
+            || "7b-abl".equals(v.id));
     }
 
     /**

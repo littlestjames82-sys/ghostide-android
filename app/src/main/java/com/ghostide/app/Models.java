@@ -100,7 +100,47 @@ public final class Models {
             + "Slow, but the smartest brain in this store.",
         5.5);
 
-    public static final Variant[] ALL = { V05, V15, V3, V7 };
+    /* Abliterated (refusal-removed) variants of the
+       3B and 7B, same Q4_K_M quantizer and ChatML
+       format as the stock entries, from the bartowski
+       abliterated GGUF repos (huihui-ai abliteration).
+       Explicit opt-in only: never the recommendation
+       or the default (see recommended()/selected()). */
+    public static final Variant V3A = new Variant(
+        "3b-abl",
+        "Qwen2.5-Coder-3B abliterated (uncensored)",
+        "qwen2.5-coder-3b-abliterated-q4_k_m.gguf",
+        "https://huggingface.co/bartowski/Qwen2.5-Coder-3B-Instruct-abliterated-GGUF"
+            + "/resolve/main/Qwen2.5-Coder-3B-Instruct-abliterated-Q4_K_M.gguf",
+        1929903488L,
+        "d5c108dfbdac44c738e45a84d5624716cfb8522d1410f46a7108167ee4bd0cac",
+        "Smarter, uncensored - the 3B with its refusal "
+            + "direction removed (abliterated). About "
+            + "2.6 GB RAM, best on phones with 6 GB or more",
+        2.6);
+
+    public static final Variant V7A = new Variant(
+        "7b-abl",
+        "Qwen2.5-Coder-7B abliterated (uncensored)",
+        "qwen2.5-coder-7b-abliterated-q4_k_m.gguf",
+        "https://huggingface.co/bartowski/Qwen2.5-Coder-7B-Instruct-abliterated-GGUF"
+            + "/resolve/main/Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M.gguf",
+        4683074400L,
+        "fdf02c16fb654ff60b2c30f1e91573ebc603a7084df3449df89120dca2b18170",
+        "Max, uncensored - the desktop-class 7B with "
+            + "its refusal direction removed "
+            + "(abliterated). About 5.5 GB RAM while "
+            + "running, so only for phones with 8 GB "
+            + "or more. Slow, but the smartest brain "
+            + "in this store.",
+        5.5);
+
+    public static final Variant[] ALL =
+        { V05, V15, V3, V7, V3A, V7A };
+
+    public static boolean isAbliterated(Variant v) {
+        return v == V3A || v == V7A;
+    }
 
     /* v3.48.0: the vision model descriptor. A VL
        model is TWO files - the model GGUF plus its
@@ -198,7 +238,10 @@ public final class Models {
         if (totalRamBytes <= 0) return V15;
         Variant best = null;
         for (Variant v : ALL) {
-            if (v == V7) continue;
+            /* The 7B is never a phone default, and the
+               abliterated variants are explicit opt-in
+               only - never recommended. */
+            if (v == V7 || isAbliterated(v)) continue;
             if ("fits".equals(fitClass(v.ramGB, totalRamBytes)))
                 best = v;
         }
@@ -242,10 +285,18 @@ public final class Models {
         if (ready(c, V15)) return V15;
         Variant largestReady = null;
         for (Variant v : ALL) {
-            if (v != V7 && ready(c, v)) largestReady = v;
+            if (v != V7 && !isAbliterated(v) && ready(c, v))
+                largestReady = v;
         }
         if (largestReady != null) return largestReady;
         if (ready(c, V7)) return V7;
+        /* An abliterated model already on disk (the
+           download flow selects before downloading, so
+           this is only a fallback) beats demanding a
+           fresh download. */
+        for (Variant v : ALL) {
+            if (isAbliterated(v) && ready(c, v)) return v;
+        }
         return rec;
     }
 

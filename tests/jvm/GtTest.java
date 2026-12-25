@@ -154,6 +154,85 @@ public class GtTest {
             "[clone, https://github.com/you/repo.git, repo]"),
             "full clone carries no depth flags");
 
+        /* Native exec links: Android moves
+           nativeLibraryDir on app update, leaving the
+           previous install's gitexec symlinks dangling.
+           ensureNativeLink must repair them, not just
+           create-if-missing. */
+        File edir = new File(dir, "gitexec");
+        edir.mkdirs();
+        File helper = new File(edir, "git-remote-https");
+        String newTarget = new File(dir,
+            "lib-v2/libgitremotehttp.so").getAbsolutePath();
+        GitSupport.ensureNativeLink(helper, newTarget);
+        check(newTarget.equals(Files.readSymbolicLink(
+            helper.toPath()).toString()),
+            "missing native link is created");
+        GitSupport.ensureNativeLink(helper, newTarget);
+        check(newTarget.equals(Files.readSymbolicLink(
+            helper.toPath()).toString()),
+            "correct native link is left alone");
+        /* Simulate the update: link dangles at the old
+           install's nativeLibraryDir. */
+        Files.delete(helper.toPath());
+        Files.createSymbolicLink(helper.toPath(),
+            new File(dir,
+                "lib-v1/libgitremotehttp.so").toPath());
+        check(!helper.exists(),
+            "stale link dangles (exists() is false)");
+        GitSupport.ensureNativeLink(helper, newTarget);
+        check(newTarget.equals(Files.readSymbolicLink(
+            helper.toPath()).toString()),
+            "dangling stale link is repaired to new target");
+        Files.delete(helper.toPath());
+        Files.write(helper.toPath(),
+            "not a link".getBytes(StandardCharsets.UTF_8));
+        GitSupport.ensureNativeLink(helper, newTarget);
+        check(newTarget.equals(Files.readSymbolicLink(
+            helper.toPath()).toString()),
+            "regular file in link path is replaced");
+
+        /* gitEnv: gitexec leads PATH so the https
+           helper resolves via PATH fallback too, and
+           GIT_EXEC_PATH still points at gitexec. */
+        android.content.Context.stubFilesDir = dir;
+        GitSupport gs = new GitSupport(
+            new android.content.Context(), dir, null);
+        java.util.Map<String, String> env = gs.gitEnv();
+        check(env.get("PATH").startsWith(
+            new File(dir, "gitexec").getAbsolutePath() + ":"),
+            "gitEnv PATH leads with gitexec");
+        check(env.get("PATH").contains("/system/bin"),
+            "gitEnv PATH keeps system dirs");
+        check(new File(dir, "gitexec").getAbsolutePath()
+            .equals(env.get("GIT_EXEC_PATH")),
+            "gitEnv GIT_EXEC_PATH is gitexec");
+
+        /* Diagnostic line: dangling helper link and a
+           recorded link-repair error are both visible,
+           and no token-shaped data is included. */
+        String diag = GitSupport.gitDiag(edir, "/nl");
+        check(diag.contains("git-remote-https->")
+            && diag.contains("DANGLING"),
+            "diag flags dangling https helper");
+        check(diag.contains("git-remote-http->(missing)"),
+            "diag flags missing http helper");
+        GitSupport.lastLinkError = "git-remote-https: EACCES";
+        check(GitSupport.gitDiag(edir, "/nl")
+            .contains("linkErr=git-remote-https: EACCES"),
+            "diag carries last link error");
+        GitSupport.lastLinkError = null;
+        /* A repair into a nonexistent parent fails and
+           is recorded, not swallowed. */
+        GitSupport.ensureNativeLink(
+            new File(dir, "no/such/dir/git-remote-https"),
+            newTarget);
+        check(GitSupport.lastLinkError != null
+            && GitSupport.lastLinkError
+                .startsWith("git-remote-https:"),
+            "link repair failure is recorded");
+        GitSupport.lastLinkError = null;
+
         System.out.println(fail == 0
             ? "GT SUITE: ALL PASS (" + ok + " checks)"
             : "GT SUITE: " + fail + " FAILURES");
