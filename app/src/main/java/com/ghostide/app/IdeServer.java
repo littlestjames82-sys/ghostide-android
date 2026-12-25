@@ -1858,17 +1858,12 @@ public final class IdeServer {
                 {"ssh-keygen", "libsshkeygenbin.so"},
                 {"ssh-keyscan", "libsshkeyscanbin.so"},
             };
-            for (String[] l : links) {
-                File link = new File(dir, l[0]);
-                if (!link.exists()) {
-                    try {
-                        android.system.Os.symlink(
-                            new File(nl, l[1])
-                                .getAbsolutePath(),
-                            link.getAbsolutePath());
-                    } catch (Exception ignored) { }
-                }
-            }
+            /* Same stale-link repair as the git exec
+               dir: nativeLibraryDir moves on update. */
+            for (String[] l : links)
+                GitSupport.ensureNativeLink(
+                    new File(dir, l[0]),
+                    new File(nl, l[1]).getAbsolutePath());
         } catch (Exception ignored) { }
         return dir;
     }
@@ -5228,7 +5223,7 @@ public final class IdeServer {
                         throw new IOException(trimTo(
                             (gr.stderr == null
                                 || gr.stderr.trim().isEmpty())
-                                ? gr.stdout : gr.stderr, 400));
+                                ? gr.stdout : gr.stderr, 2000));
                     sendJson(out, "{\"ok\":true,\"output\":"
                         + Json.quote(gr.stdout.trim()) + "}");
                     return;
@@ -5290,16 +5285,28 @@ public final class IdeServer {
                        depth rides the same body fields the
                        desktop server reads (full / depth),
                        defaulting to shallow. */
+                    boolean destExisted = dest.exists();
                     ProcResult gr = gitNetRun(
                         GitSupport.cloneArgs(curl, ctarget,
                             truthy(gd.get("full")),
                             Json.num(gd, "depth", 0)),
                         storedTokenForUrl(curl), 300);
-                    if (gr.code != 0)
+                    if (gr.code != 0) {
+                        /* A failed clone can leave a partial
+                           target that blocks every retry with
+                           "exists and is not empty". Remove
+                           only a folder git created during
+                           this call - never a pre-existing
+                           user folder. */
+                        if (!destExisted && dest.exists()) {
+                            try { deleteRecursive(dest); }
+                            catch (Exception ignored) { }
+                        }
                         throw new IOException(trimTo(
                             (gr.stderr == null
                                 || gr.stderr.trim().isEmpty())
-                                ? gr.stdout : gr.stderr, 400));
+                                ? gr.stdout : gr.stderr, 2000));
+                    }
                     sendJson(out, "{\"ok\":true,\"dir\":"
                         + Json.quote(ctarget) + ",\"output\":"
                         + Json.quote(trimTo(gr.stdout, 300))
@@ -5327,7 +5334,7 @@ public final class IdeServer {
                         throw new IOException(trimTo(
                             (gr.stderr == null
                                 || gr.stderr.trim().isEmpty())
-                                ? gr.stdout : gr.stderr, 400));
+                                ? gr.stdout : gr.stderr, 2000));
                     sendJson(out, "{\"ok\":true,\"output\":"
                         + Json.quote(trimTo(gr.stdout + "\n"
                             + gr.stderr, 300)) + "}");
@@ -5343,7 +5350,7 @@ public final class IdeServer {
                         throw new IOException(trimTo(
                             (gr.stderr == null
                                 || gr.stderr.trim().isEmpty())
-                                ? gr.stdout : gr.stderr, 400));
+                                ? gr.stdout : gr.stderr, 2000));
                     sendJson(out, "{\"ok\":true,\"output\":"
                         + Json.quote(trimTo(gr.stdout + "\n"
                             + gr.stderr, 300)) + "}");
@@ -5365,7 +5372,7 @@ public final class IdeServer {
                         throw new IOException(trimTo(
                             (gr.stderr == null
                                 || gr.stderr.trim().isEmpty())
-                                ? gr.stdout : gr.stderr, 400));
+                                ? gr.stdout : gr.stderr, 2000));
                     sendJson(out, "{\"ok\":true,\"output\":"
                         + Json.quote(trimTo(gr.stdout + "\n"
                             + gr.stderr, 300)) + "}");

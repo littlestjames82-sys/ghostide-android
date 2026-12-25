@@ -1841,6 +1841,23 @@ public class MainActivity extends Activity {
     }
 
     public class NativeBridge {
+        /* The native Models screen's only other entry
+           is the options menu (MENU_MODEL), which the
+           NoActionBar theme leaves unreachable in the
+           WebView UI - no action bar, nothing calls
+           openOptionsMenu. The web Model store button
+           calls this instead, so the store Ryan taps
+           actually opens. UI thread: bridge calls
+           arrive on a binder thread. */
+        @android.webkit.JavascriptInterface
+        public void openModels() {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    showModelScreen();
+                }
+            });
+        }
+
         /* v3.68.0: the battery state for the web
            layer's battery-saver auto-arm - the same
            sticky-intent reads (batteryPct /

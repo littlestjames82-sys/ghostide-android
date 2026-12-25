@@ -87,6 +87,23 @@ public class PgTest {
                 && !PhoneGuard.isLargeModel(null),
             "large: nothing else is, and null is safe");
 
+        /* ---- abliterated variants: opt-in only ---- */
+        check(Models.ALL.length == 6
+                && Models.byId("3b-abl") == Models.V3A
+                && Models.byId("7b-abl") == Models.V7A,
+            "abliterated: both variants in the catalog");
+        check(Models.V3A.label.contains("abliterated")
+                && Models.V7A.label.contains("abliterated")
+                && Models.V3A.url.contains("abliterated")
+                && Models.V7A.url.contains("abliterated"),
+            "abliterated: labelled uncensored in the store");
+        check(Models.recommended(12 * GIB) == Models.V3
+                && Models.recommended(6 * GIB) == Models.V3,
+            "abliterated: never the recommendation");
+        check(PhoneGuard.isLargeModel(Models.V7A)
+                && !PhoneGuard.isLargeModel(Models.V3A),
+            "abliterated: 7B-abl carries the large caution");
+
         /* ---- heat / battery warning states ---- */
         check(PhoneGuard.stateWarning(-1, -1, false) == null,
             "warn: no readings, no warning claimed");

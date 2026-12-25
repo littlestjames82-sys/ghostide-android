@@ -10335,6 +10335,12 @@ async function msPost(path, body) {
   }
 }
 async function openModelsPanel() {
+  if (phoneGuardOnAndroid() && window.GhostNative && window.GhostNative.openModels) {
+    hideTools();
+    $("settingsPanel").classList.add("hidden");
+    window.GhostNative.openModels();
+    return;
+  }
   hideTools();
   $("settingsPanel").classList.add("hidden");
   $("todoTitle").textContent = "Model store";
@@ -10488,7 +10494,7 @@ async function renderModelsStore() {
     return;
   if (phoneGuardOnAndroid()) {
     box.textContent = "";
-    msNote(box, "On the phone, models live in the native Models store: open the app menu, then Models. That screen shows this phone's RAM and free storage, which model is recommended for it, and the downloads, with a heat and battery warning before a download starts.");
+    msNote(box, "On the phone, models live in the native Models store. That screen shows this phone's RAM and free storage, which model is recommended for it, and the downloads, with a heat and battery warning before a download starts.");
     return;
   }
   let d;
@@ -26331,14 +26337,14 @@ $("toolZip").onclick = async () => {
     alert("Zip export failed: " + e);
   }
 };
-async function collectChat(messages, maxTokens) {
+async function collectChat(messages, maxTokens, temperature) {
   bsMaybeAutoArm(true);
   const r = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       messages,
-      temperature: 0.3,
+      temperature: temperature == null ? 0.3 : temperature,
       max_tokens: bsCapTokens(
         maxTokens || 1024,
         bsActive()
@@ -27894,6 +27900,8 @@ var AGENT_RULES = [
   "You are Ghost in AGENT MODE. Complete the task by",
   "replying with exactly ONE action per message:",
   "READ <path> - ask for a file's current content",
+  "  (e.g. READ src/app.js:40-80). Large files return an",
+  "  outline + line count; range-read the part you need.",
   "SEARCH <query> - search the whole workspace for text",
   "SEMANTIC <query> - search code by meaning with the local neural embedding index (the result says when the lexical meaning search answered instead)",
   "LIST [path] - list workspace files (optionally under a path)",
@@ -27932,6 +27940,8 @@ var AGENT_RULES = [
   "You may BATCH several read-only actions in one reply, one",
   "per line: READ, SEARCH, SEMANTIC, LIST, REVERSE, ECO, GIT, TODO,",
   "STEP_DONE. Never batch WRITE, EDIT, RUN or DELETE.",
+  "Example: SEARCH loginHandler, then READ src/auth.js:40-80,",
+  "then EDIT src/auth.js with the exact text you saw.",
   "Rules: never invent file contents - READ a file before",
   "rewriting it. Keep every WRITE and EDIT syntactically valid.",
   "DONE is gated: if your staged files fail their automatic",
@@ -27943,7 +27953,8 @@ var AGENT_PLAN_RULES = [
   "You are Ghost in PLAN MODE. Research the task and write a",
   "plan. You may NOT edit anything. Reply with exactly ONE",
   "action per message:",
-  "READ <path> - ask for a file's current content",
+  "READ <path> - whole file; READ <path>:<start>-<end>",
+  "  for lines start..end (large files return an outline)",
   "SEARCH <query> - search the whole workspace for text",
   "SEMANTIC <query> - search code by meaning with the local neural embedding index (the result says when the lexical meaning search answered instead)",
   "LIST [path] - list workspace files",
@@ -27973,7 +27984,7 @@ async function semanticForAgent(query) {
 function parseAgentAction(reply) {
   const text = reply || "";
   let m = text.match(/^\s*READ\s+(\S+)\s*$/m);
-  if (m) return { type: "read", path: m[1] };
+  if (m) return readAction(m[1]);
   m = text.match(/^\s*WRITE\s+(\S+)\s*\n```[a-zA-Z0-9]*\n([\s\S]*?)```/m);
   if (m) {
     let content = m[2];
@@ -28027,7 +28038,7 @@ function parseAgent2Action(reply) {
     };
   }
   m = text.match(/^\s*READ\s+(\S+)\s*$/m);
-  if (m) return { type: "read", path: m[1] };
+  if (m) return readAction(m[1]);
   m = text.match(/^\s*WRITE\s+(\S+)\s*\n```[a-zA-Z0-9]*\n([\s\S]*?)```/m);
   if (m) {
     let content = m[2];
@@ -28127,6 +28138,91 @@ function compactAgentMessages(messages, summary, limit) {
     role: "user",
     content: "Earlier steps were compacted to save context. " + summary + " Continue with one action, or a batch of read-only actions."
   }], tail);
+}
+var AGENT_TEMPERATURE = 0.15;
+function parseReadSpec(token) {
+  const t = String(token || "");
+  const m = t.match(/^(.+):(\d+)-(\d+)$/);
+  if (m) {
+    const start = parseInt(m[2], 10);
+    const end = parseInt(m[3], 10);
+    if (start < 1 || end < start)
+      return {
+        path: m[1],
+        start,
+        end,
+        rangeError: "invalid line range " + m[2] + "-" + m[3] + " (use READ <path>:<start>-<end> with 1 <= start <= end, e.g. READ src/app.js:40-80)"
+      };
+    return { path: m[1], start, end };
+  }
+  const bad = t.match(/^(.+):([0-9][0-9-]*)$/);
+  if (bad)
+    return { path: bad[1], rangeError: "invalid line range :" + bad[2] + " (use READ <path>:<start>-<end>, e.g. READ src/app.js:40-80)" };
+  return { path: t };
+}
+function readAction(token) {
+  const r = parseReadSpec(token);
+  const a = { type: "read", path: r.path };
+  if (r.start) {
+    a.start = r.start;
+    a.end = r.end;
+  }
+  if (r.rangeError) a.rangeError = r.rangeError;
+  return a;
+}
+function readLabel(a) {
+  return a.path + (a.start ? ":" + a.start + "-" + a.end : "");
+}
+function agentReadOutline(lines) {
+  const out = [];
+  const re = /^\s*(?:export\s+)?(?:async\s+)?(?:function|class|def|fn|func|interface|struct|enum|impl|trait)\s+([A-Za-z_$][\w$]*)|^(?:export\s+)?(?:const|let|var|type)\s+([A-Za-z_$][\w$]*)|^\s*(#{1,6}\s+\S.*)$/;
+  for (let i = 0; i < lines.length && out.length < 60; i++) {
+    const m = lines[i].match(re);
+    if (m) out.push(i + 1 + "| " + lines[i].trim().slice(0, 90));
+  }
+  return out;
+}
+function formatAgentRead(path, content, act, cap) {
+  const text = String(content == null ? "" : content);
+  const limit = cap || 4e3;
+  if (act && act.rangeError)
+    return "READ failed: " + act.rangeError + ".";
+  const lines = text.split("\n");
+  const total = text.endsWith("\n") && lines.length > 1 ? lines.length - 1 : lines.length;
+  if (act && act.start) {
+    if (act.start > total)
+      return "READ failed: " + path + " has " + total + " lines; range " + act.start + "-" + act.end + " starts past the end. Range-read within 1-" + total + ".";
+    const end = Math.min(act.end, total);
+    const head2 = "Lines " + act.start + "-" + end + " of " + path + " (" + total + " lines total):\n```\n";
+    const foot2 = "\n```";
+    let body = "";
+    let last = act.start - 1;
+    for (let i = act.start; i <= end; i++) {
+      const row = i + "| " + lines[i - 1] + "\n";
+      if (head2.length + body.length + row.length + foot2.length > limit) break;
+      body += row;
+      last = i;
+    }
+    let note = "";
+    if (last < end)
+      note = "\n(truncated to fit the context window; continue with READ " + path + ":" + (last + 1) + "-" + end + ")";
+    else if (end < act.end)
+      note = "\n(end of file; range clamped to " + total + ")";
+    return head2 + body.replace(/\n$/, "") + foot2 + note;
+  }
+  const whole = "Content of " + path + ":\n```\n" + text + "\n```";
+  if (whole.length <= limit) return whole;
+  const head = "Content of " + path + " (" + total + " lines, " + text.length + " chars - too large to show whole). Outline:\n";
+  const hint = "\nRange-read the part you need, e.g. READ " + path + ":1-60 (lines are numbered in range reads). Head of file:\n```\n";
+  const foot = "\n```";
+  let outline = agentReadOutline(lines).join("\n");
+  if (!outline) outline = "(no declarations found)";
+  let room = limit - head.length - hint.length - foot.length;
+  if (outline.length > room - 700)
+    outline = outline.slice(0, Math.max(0, room - 700)) + "\n(outline truncated)";
+  room = limit - head.length - outline.length - hint.length - foot.length;
+  const headText = text.slice(0, Math.max(0, room));
+  return head + outline + hint + headText + foot;
 }
 var AGENT_CTX_TRUNC_MARK = "\n(truncated to fit the context window)";
 function agentCtxBudget(ctxTokens) {
@@ -30321,7 +30417,7 @@ function parseAgentLine(line) {
   if (AGENT_BATCH_BLOCK.test(t)) return { type: "__block" };
   let m;
   if (m = t.match(/^READ\s+(\S+)$/))
-    return { type: "read", path: m[1] };
+    return readAction(m[1]);
   if (m = t.match(/^SEARCH\s+(.+)$/))
     return { type: "search", query: m[1].trim() };
   if (m = t.match(/^SEMANTIC\s+(.+)$/))
@@ -31624,7 +31720,12 @@ async function runAgent(task, opts) {
   async function batchPart(a) {
     if (a.type === "read") {
       const c = await readForAgent(a.path);
-      return c == null ? "READ failed: " + a.path + " does not exist yet. You may create it with WRITE." : "Content of " + a.path + ":\n```\n" + agentCtxCut(c, Math.min(8e3, ctxB.readChars)) + "\n```";
+      return c == null ? "READ failed: " + a.path + " does not exist yet. You may create it with WRITE." : formatAgentRead(
+        a.path,
+        c,
+        a,
+        Math.min(8e3, ctxB.readChars)
+      );
     }
     if (a.type === "search") {
       const d = await postJson(
@@ -31675,7 +31776,7 @@ async function runAgent(task, opts) {
   }
   const EXPLORE_RULES = [
     "You are a read-only explorer for a larger agent task.",
-    "Answer the question using only: READ, SEARCH, LIST,",
+    "Answer the question using only: READ (READ <path>:<start>-<end> for a line range), SEARCH, LIST,",
     "REVERSE, ECO, GIT, CONTEXT (one action per reply, or a",
     "batch of read-only actions, one per line). You cannot",
     "write, run, delete, or call MCP tools. Finish with",
@@ -31694,7 +31795,8 @@ async function runAgent(task, opts) {
       try {
         reply = await collectChat(
           fitAgentMessages(msgs, ctxB.promptChars),
-          Math.min(1024, ctxB.maxOutTokens)
+          Math.min(1024, ctxB.maxOutTokens),
+          AGENT_TEMPERATURE
         );
       } catch (e) {
         return "(explore failed: model call error)";
@@ -31722,7 +31824,12 @@ async function runAgent(task, opts) {
         return "Explore summary: " + (a.summary || "(no summary given)");
       if (a.type === "read") {
         const c = await readForAgent(a.path);
-        msgs.push({ role: "user", content: c == null ? "READ failed: " + a.path + " does not exist." : "Content of " + a.path + ":\n```\n" + agentCtxCut(c, Math.min(8e3, ctxB.readChars)) + "\n```" });
+        msgs.push({ role: "user", content: c == null ? "READ failed: " + a.path + " does not exist." : formatAgentRead(
+          a.path,
+          c,
+          a,
+          Math.min(8e3, ctxB.readChars)
+        ) });
       } else if (a.type === "search") {
         const d = await postJson(
           "/api/search",
@@ -32189,7 +32296,8 @@ async function runAgent(task, opts) {
       );
       reply = await collectChat(
         fitAgentMessages(compacted, ctxB.promptChars),
-        ctxB.maxOutTokens
+        ctxB.maxOutTokens,
+        AGENT_TEMPERATURE
       );
     } catch (e) {
       addMsg("SYSTEM", "Agent: model call failed: " + e);
@@ -32220,7 +32328,7 @@ async function runAgent(task, opts) {
       type: act.type,
       target: act.path || act.command || act.query || act.server || act.question || (act.text ? act.text.slice(0, 60) : "") || ""
     });
-    const sig = act.type + "|" + (act.path || "") + "|" + (act.command || "") + "|" + (act.query || "");
+    const sig = act.type + "|" + (act.type === "read" ? readLabel(act) : act.path || "") + "|" + (act.command || "") + "|" + (act.query || "");
     if (sig === lastSig) sigCount++;
     else {
       lastSig = sig;
@@ -32236,9 +32344,14 @@ async function runAgent(task, opts) {
     companionTaskUpdated(task, "running");
     if (act.type === "read") {
       const content = await readForAgent(act.path);
-      addMsg("SYSTEM", "\u{1F4D6} READ " + act.path);
+      addMsg("SYSTEM", "\u{1F4D6} READ " + readLabel(act));
       companionToolExecuted(act, content != null, cpT0);
-      messages.push({ role: "user", content: content == null ? "READ failed: " + act.path + " does not exist yet. You may create it with WRITE." : "Content of " + act.path + ":\n```\n" + agentCtxCut(content, ctxB.readChars) + "\n```" });
+      messages.push({ role: "user", content: content == null ? "READ failed: " + act.path + " does not exist yet. You may create it with WRITE." : formatAgentRead(
+        act.path,
+        content,
+        act,
+        ctxB.readChars
+      ) });
     } else if (act.type === "search") {
       const d = await postJson("/api/search", { query: act.query });
       const ms = (d.matches || []).slice(0, 20);
@@ -32796,7 +32909,8 @@ async function runPlan(task) {
     try {
       reply = await collectChat(
         fitAgentMessages(messages, ctxB.promptChars),
-        ctxB.maxOutTokens
+        ctxB.maxOutTokens,
+        AGENT_TEMPERATURE
       );
     } catch (e) {
       addMsg("SYSTEM", "Plan: model call failed: " + e);
@@ -32828,10 +32942,12 @@ async function runPlan(task) {
             c = d.error ? null : d.content;
             readCache.set(a.path, c);
           }
-          parts.push(c == null ? "READ failed: " + a.path + " does not exist." : "Content of " + a.path + ":\n```\n" + agentCtxCut(
+          parts.push(c == null ? "READ failed: " + a.path + " does not exist." : formatAgentRead(
+            a.path,
             c,
+            a,
             Math.min(8e3, ctxB.readChars)
-          ) + "\n```");
+          ));
         } else if (a.type === "search") {
           const d = await postJson(
             "/api/search",
@@ -32873,8 +32989,13 @@ async function runPlan(task) {
         content = d.error ? null : d.content;
         readCache.set(act.path, content);
       }
-      addMsg("SYSTEM", "\u{1F4D6} READ " + act.path);
-      messages.push({ role: "user", content: content == null ? "READ failed: " + act.path + " does not exist." : "Content of " + act.path + ":\n```\n" + agentCtxCut(content, ctxB.readChars) + "\n```" });
+      addMsg("SYSTEM", "\u{1F4D6} READ " + readLabel(act));
+      messages.push({ role: "user", content: content == null ? "READ failed: " + act.path + " does not exist." : formatAgentRead(
+        act.path,
+        content,
+        act,
+        ctxB.readChars
+      ) });
     } else if (act.type === "search") {
       const d = await postJson("/api/search", { query: act.query });
       const ms = (d.matches || []).slice(0, 20);
@@ -34025,7 +34146,8 @@ async function runFixLoop() {
       try {
         reply = await collectChat(
           fitAgentMessages(messages, ctxB.promptChars),
-          ctxB.maxOutTokens
+          ctxB.maxOutTokens,
+          AGENT_TEMPERATURE
         );
       } catch (e) {
         note("Round " + round + ": model call failed: " + e);
@@ -34035,7 +34157,12 @@ async function runFixLoop() {
       const act = parseAgentAction(reply);
       if (act.type === "read") {
         const content = await readRound(act.path);
-        messages.push({ role: "user", content: content == null ? "READ failed: " + act.path + " does not exist." : "Content of " + act.path + ":\n```\n" + agentCtxCut(content, ctxB.readChars) + "\n```" });
+        messages.push({ role: "user", content: content == null ? "READ failed: " + act.path + " does not exist." : formatAgentRead(
+          act.path,
+          content,
+          act,
+          ctxB.readChars
+        ) });
       } else if (act.type === "write") {
         if (!roundStart.has(act.path)) {
           const cur = await readRound(act.path);

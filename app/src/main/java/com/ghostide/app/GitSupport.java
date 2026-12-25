@@ -86,6 +86,124 @@ final class GitSupport {
         return new File(ctx.getFilesDir(), "gitexec");
     }
 
+    /* The Termux git build has a compiled-in default CA
+       path under com.termux, which does not exist on a
+       phone without Termux + ca-certificates installed,
+       so HTTPS clone/fetch/pull/push died with "error
+       adding trust anchors from file: /data/data/
+       com.termux/files/usr/etc/tls/cert.pem". Ship the
+       Mozilla CA bundle as an asset (curl.se cacert.pem)
+       and point git at the extracted copy via
+       GIT_SSL_CAINFO. TLS verification stays ON. */
+    File gitCaBundleFile() {
+        return new File(ctx.getFilesDir(),
+            "ca-certificates.pem");
+    }
+
+    private boolean ensureCaBundle() {
+        try {
+            java.io.InputStream in =
+                ctx.getAssets().open("ca-certificates.pem");
+            java.io.ByteArrayOutputStream bos =
+                new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0)
+                bos.write(buf, 0, n);
+            in.close();
+            byte[] want = bos.toByteArray();
+            File f = gitCaBundleFile();
+            if (f.isFile() && f.length() == want.length) {
+                byte[] have = java.nio.file.Files
+                    .readAllBytes(f.toPath());
+                if (java.util.Arrays.equals(have, want))
+                    return true;
+            }
+            FileOutputStream fo = new FileOutputStream(f);
+            fo.write(want);
+            fo.close();
+            return true;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    /* Point link at target, repairing a stale link.
+       Android moves nativeLibraryDir on every app
+       update, so a symlink created by the previous
+       install dangles at the old path. File.exists()
+       is false for a dangling symlink, and symlink()
+       then fails EEXIST - the old create-if-missing
+       code swallowed that and left git unable to exec
+       git-remote-https from GIT_EXEC_PATH ("unable to
+       find remote helper for 'https'") after every
+       update. Compare the actual link target and
+       recreate on any mismatch. deleteIfExists
+       removes the link itself, never its target. */
+    /* Last ensureNativeLink failure, surfaced in the
+       network-git diagnostic instead of swallowed: a
+       silent repair failure looks exactly like the
+       stale-link bug it was meant to fix. */
+    static volatile String lastLinkError = null;
+
+    static void ensureNativeLink(File link, String target) {
+        try {
+            String cur = null;
+            try {
+                cur = android.system.Os.readlink(
+                    link.getAbsolutePath());
+            } catch (Exception notALink) { }
+            if (target.equals(cur)) return;
+            java.nio.file.Files.deleteIfExists(link.toPath());
+            android.system.Os.symlink(target,
+                link.getAbsolutePath());
+        } catch (Exception ex) {
+            lastLinkError = link.getName() + ": " + msg(ex);
+        }
+    }
+
+    /* Compact one-line diagnostic appended to a failed
+       network git op's stderr so the UI error shows
+       why the https helper could not run: exec dir,
+       native lib dir, each helper link's target and
+       whether that target exists / is executable, and
+       the last link-repair error. No token, no URL. */
+    static String gitDiag(File edir, String nl) {
+        StringBuilder sb = new StringBuilder("[diag exec=");
+        sb.append(edir.getAbsolutePath());
+        sb.append(" nl=").append(nl);
+        String[] names = {"git", "git-remote-http",
+            "git-remote-https"};
+        for (String name : names) {
+            File link = new File(edir, name);
+            String cur = null;
+            try {
+                cur = android.system.Os.readlink(
+                    link.getAbsolutePath());
+            } catch (Exception notALink) { }
+            sb.append(' ').append(name).append("->");
+            if (cur == null) {
+                sb.append(link.exists()
+                    ? "(not a link)" : "(missing)");
+            } else {
+                File t = new File(cur);
+                sb.append(cur)
+                    .append(t.exists() ? " exists" : " DANGLING")
+                    .append(t.canExecute()
+                        ? " exec" : " noexec");
+            }
+        }
+        if (lastLinkError != null)
+            sb.append(" linkErr=").append(lastLinkError);
+        sb.append(']');
+        return sb.toString();
+    }
+
+    String gitDiag() {
+        return gitDiag(gitExecDir(),
+            ctx.getApplicationInfo().nativeLibraryDir);
+    }
+
     String gitBin() {
         return new File(ctx.getApplicationInfo().nativeLibraryDir,
             "libgitbin.so").getAbsolutePath();
@@ -139,18 +257,11 @@ final class GitSupport {
                 {"git-remote-http", "libgitremotehttp.so"},
                 {"git-remote-https", "libgitremotehttp.so"},
             };
-            for (String[] l : links) {
-                File link = new File(edir, l[0]);
-                if (!link.exists()) {
-                    try {
-                        android.system.Os.symlink(
-                            new File(nl, l[1]).getAbsolutePath(),
-                            link.getAbsolutePath());
-                    } catch (Exception ignored) {}
-                }
-            }
+            for (String[] l : links)
+                ensureNativeLink(new File(edir, l[0]),
+                    new File(nl, l[1]).getAbsolutePath());
         } catch (Exception ignored) {}
-        return true;
+        return ensureCaBundle();
     }
 
     Map<String, String> gitEnv() {
@@ -159,9 +270,17 @@ final class GitSupport {
         env.put("LD_LIBRARY_PATH", nl);
         env.put("GIT_EXEC_PATH",
             gitExecDir().getAbsolutePath());
+        /* Helper lookup falls back to PATH when
+           GIT_EXEC_PATH misses; put gitexec first so
+           git-remote-https resolves either way. Keep
+           the system dirs the askpass script needs. */
+        env.put("PATH", gitExecDir().getAbsolutePath()
+            + ":/system/bin:/system/xbin");
         env.put("GIT_TEMPLATE_DIR",
             gitTemplatesDir().getAbsolutePath());
         env.put("GIT_CONFIG_NOSYSTEM", "1");
+        env.put("GIT_SSL_CAINFO",
+            gitCaBundleFile().getAbsolutePath());
         env.put("HOME", ctx.getFilesDir().getAbsolutePath());
         env.put("GIT_PAGER", "cat");
         env.put("PAGER", "cat");
@@ -251,10 +370,16 @@ final class GitSupport {
             env.put("GHOSTIDE_GH_TOKEN", token);
         }
         try {
-            return runner.run(cmd, workspace, timeoutSec, env);
+            Result r = runner.run(cmd, workspace,
+                timeoutSec, env);
+            if (r.code != 0)
+                r.stderr = (r.stderr == null ? "" : r.stderr)
+                    + "\n" + gitDiag();
+            return r;
         } catch (IOException ioe) {
             throw new IOException("bundled git failed to "
-                + "start on this device: " + msg(ioe));
+                + "start on this device: " + msg(ioe)
+                + " " + gitDiag());
         }
     }
 
