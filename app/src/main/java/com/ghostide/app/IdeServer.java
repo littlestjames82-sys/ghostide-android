@@ -3,6 +3,7 @@ package com.ghostide.app;
 import android.content.Context;
 import android.content.res.AssetManager;
 
+import com.ghostbot.app.LlamaBrain;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
@@ -51,7 +52,7 @@ public final class IdeServer {
     private static final Semaphore CONN_SLOTS =
         new Semaphore(32);
     static final int PORT = 18763;
-    static final String VERSION = "3.73.0";
+    static final String VERSION = "3.74.0";
     private volatile String modelName;
 
     void setModelName(String n) { modelName = n; }
@@ -63,7 +64,7 @@ public final class IdeServer {
     };
 
     private final Context ctx;
-    private final AiClient brain;
+    private final LlamaBrain brain;
     private final File workspace;
     // v3.62.0: the app-private files dir (the roots
     // registry + the extra-root folders live here).
@@ -564,7 +565,7 @@ public final class IdeServer {
         }
     }
 
-    IdeServer(Context ctx, AiClient brain, String modelName) {
+    IdeServer(Context ctx, LlamaBrain brain, String modelName) {
         this.ctx = ctx.getApplicationContext();
         this.brain = brain;
         this.modelName = modelName;
@@ -5936,7 +5937,7 @@ public final class IdeServer {
         final StreamCutter cutter = new StreamCutter();
         final boolean[] failed = { false };
         String err = brain.generate(prompt.toString(), maxTokens, temp, null,
-            new AiClient.PieceSink() {
+            new LlamaBrain.PieceSink() {
                 @Override public void onPiece(String piece) {
                     try {
                         String emit = cutter.feed(piece);
